@@ -1,0 +1,15 @@
+target/
+*.class
+*.log
+
+# Local secrets: never commit database passwords or JWT secrets.
+application-local.yml
+application-local.yaml
+application-local.properties
+.env
+.env.*
+
+.idea/
+*.iml
+.vscode/
+.DS_Store

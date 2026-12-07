@@ -1,0 +1,27 @@
+# Render Blueprint: New > Blueprint, then pick this repository.
+# Variables marked "sync: false" are asked for once in the dashboard and are never stored in git.
+services:
+  - type: web
+    name: momcravings-api
+    runtime: docker
+    plan: free
+    # Same region as the Neon database (aws ap-southeast-1, Singapore).
+    region: singapore
+    healthCheckPath: /actuator/health/liveness
+    envVars:
+      - key: DB_URL
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://mom-cravings-project.vercel.app
+      - key: ADMIN_EMAIL
+        value: admin@momcravings.in
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: SEED_DEMO_CUSTOMERS
+        value: "false"
