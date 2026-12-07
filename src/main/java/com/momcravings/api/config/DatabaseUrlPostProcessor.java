@@ -43,11 +43,21 @@ public class DatabaseUrlPostProcessor implements EnvironmentPostProcessor {
         if (url == null) {
             return props;
         }
-        String trimmed = url.trim();
-        if (!trimmed.startsWith("postgresql://") && !trimmed.startsWith("postgres://")) {
+        String value = url.trim();
+        if (value.startsWith("jdbc:")) {
             return props;
         }
-        URI uri = URI.create(trimmed);
+        // Tolerate what gets pasted from Neon's dashboard: surrounding quotes, or the whole
+        // "psql 'postgresql://...'" command.
+        int start = value.indexOf("postgresql://");
+        if (start < 0) {
+            start = value.indexOf("postgres://");
+        }
+        if (start < 0) {
+            return props;
+        }
+        value = value.substring(start).replaceAll("[\\s'\"]+$", "");
+        URI uri = URI.create(value);
         StringBuilder jdbc = new StringBuilder("jdbc:postgresql://").append(uri.getHost());
         if (uri.getPort() != -1) {
             jdbc.append(':').append(uri.getPort());

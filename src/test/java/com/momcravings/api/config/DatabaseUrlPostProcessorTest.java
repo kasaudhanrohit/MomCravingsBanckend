@@ -25,6 +25,16 @@ class DatabaseUrlPostProcessorTest {
     }
 
     @Test
+    void acceptsQuotedValueAndPsqlCommand() {
+        String expected = "jdbc:postgresql://ep-x.neon.tech/neondb?sslmode=require";
+        assertThat(DatabaseUrlPostProcessor.convert("\"postgresql://u:p@ep-x.neon.tech/neondb?sslmode=require\""))
+                .containsEntry("spring.datasource.url", expected);
+        assertThat(DatabaseUrlPostProcessor.convert("psql 'postgresql://u:p@ep-x.neon.tech/neondb?sslmode=require&channel_binding=require'"))
+                .containsEntry("spring.datasource.url", expected)
+                .containsEntry("spring.datasource.password", "p");
+    }
+
+    @Test
     void leavesJdbcUrlsAlone() {
         assertThat(DatabaseUrlPostProcessor.convert("jdbc:postgresql://host/db?sslmode=require")).isEmpty();
         assertThat(DatabaseUrlPostProcessor.convert(null)).isEmpty();
