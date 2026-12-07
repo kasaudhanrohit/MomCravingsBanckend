@@ -67,7 +67,7 @@ Health check: `GET /actuator/health/liveness`.
 
 | Variable | Required | Default | Purpose |
 | --- | --- | --- | --- |
-| `DB_URL` | yes | | Neon connection string, or a JDBC URL |
+| `DB_URL` | yes | | Neon connection string, or a JDBC URL. `DATABASE_URL` is accepted too. The startup log shows `Database: jdbc:postgresql://<host>/<db> (from DB_URL)`, or an error saying what is missing |
 | `DB_USERNAME`, `DB_PASSWORD` | with a JDBC URL | | Database credentials |
 | `JWT_SECRET` | yes | | HMAC key for access tokens, at least 32 characters |
 | `CORS_ALLOWED_ORIGINS` | no | localhost:4200/4300 and the Vercel site | Browser origins allowed to call the API |

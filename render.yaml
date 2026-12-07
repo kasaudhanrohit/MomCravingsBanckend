@@ -9,11 +9,9 @@ services:
     region: singapore
     healthCheckPath: /actuator/health/liveness
     envVars:
+      # Paste Neon's connection string as shown: postgresql://neondb_owner:<password>@<host>/neondb?sslmode=require
+      # (user and password are read from it, so DB_USERNAME / DB_PASSWORD are not needed).
       - key: DB_URL
-        sync: false
-      - key: DB_USERNAME
-        sync: false
-      - key: DB_PASSWORD
         sync: false
       - key: JWT_SECRET
         generateValue: true

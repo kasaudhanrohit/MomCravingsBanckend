@@ -16,11 +16,11 @@ spring:
     virtual:
       enabled: true
   datasource:
-    # JDBC form of the Neon URL, e.g.
-    # jdbc:postgresql://ep-xxx.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
-    url: ${DB_URL}
-    username: ${DB_USERNAME}
-    password: ${DB_PASSWORD}
+    # The URL comes from the DB_URL environment variable (DATABASE_URL also works); see
+    # DatabaseUrlPostProcessor. Neon's "postgresql://user:password@host/db?..." string can be used as is,
+    # and then DB_USERNAME / DB_PASSWORD are not needed.
+    username: ${DB_USERNAME:}
+    password: ${DB_PASSWORD:}
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:5}
       # No idle connections are kept, so Neon can suspend its compute when the site is quiet.
