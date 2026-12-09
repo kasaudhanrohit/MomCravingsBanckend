@@ -48,4 +48,16 @@ public class ApiException extends RuntimeException {
     public Map<String, String> errors() {
         return errors;
     }
+
+    /** Extra top-level members of the ProblemDetail body, e.g. {@code attemptsLeft}. */
+    private final Map<String, Object> properties = new java.util.LinkedHashMap<>();
+
+    public ApiException with(String name, Object value) {
+        properties.put(name, value);
+        return this;
+    }
+
+    public Map<String, Object> properties() {
+        return properties;
+    }
 }

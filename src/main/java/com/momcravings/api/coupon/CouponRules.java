@@ -39,7 +39,7 @@ public final class CouponRules {
     }
 
     /** Indian digit grouping, like toLocaleString('en-IN'): 150000 becomes "₹1,50,000". */
-    static String inr(int amount) {
+    public static String inr(int amount) {
         String digits = Integer.toString(Math.abs(amount));
         StringBuilder out = new StringBuilder();
         int len = digits.length();

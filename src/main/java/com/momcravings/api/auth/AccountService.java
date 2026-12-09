@@ -7,7 +7,6 @@ import java.util.Locale;
 
 import com.momcravings.api.auth.AuthDtos.ChangePasswordRequest;
 import com.momcravings.api.auth.AuthDtos.LoginRequest;
-import com.momcravings.api.auth.AuthDtos.RegisterRequest;
 import com.momcravings.api.auth.AuthDtos.UpdateProfileRequest;
 import com.momcravings.api.common.ApiException;
 import com.momcravings.api.common.Ids;
@@ -54,17 +53,21 @@ public class AccountService {
         return tokens.issue(user);
     }
 
-    public AuthResponse register(RegisterRequest request) {
-        String email = normaliseEmail(request.email());
-        if (users.existsByEmail(email)) {
+    /** Refuses (409, with the field) when the email or mobile number already belongs to an account. */
+    @Transactional(readOnly = true)
+    public void requireAvailable(String normalisedEmail, String mobile) {
+        if (users.existsByEmail(normalisedEmail)) {
             throw ApiException.conflict("Registration failed", "An account with this email already exists.", "email", "Already registered");
         }
-        if (users.existsByMobile(request.mobile())) {
+        if (users.existsByMobile(mobile)) {
             throw ApiException.conflict("Registration failed", "An account with this mobile number already exists.", "mobile", "Already registered");
         }
-        User user = new User(Ids.newId("u-"), request.fullName().trim(), email, request.mobile(),
-                encoder.encode(request.password()), User.Role.CUSTOMER, clock.instant());
-        return tokens.issue(users.save(user));
+    }
+
+    /** Creates a customer once their contact details are verified (see RegistrationService). */
+    public User createCustomer(String fullName, String normalisedEmail, String mobile, String passwordHash) {
+        requireAvailable(normalisedEmail, mobile);
+        return users.save(new User(Ids.newId("u-"), fullName, normalisedEmail, mobile, passwordHash, User.Role.CUSTOMER, clock.instant()));
     }
 
     /** The signed-in user. Blocked accounts are refused even while their token is still valid. */

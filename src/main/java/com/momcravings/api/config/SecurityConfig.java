@@ -58,9 +58,10 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers("/actuator/health", "/actuator/health/**", "/error").permitAll()
-                .requestMatchers(HttpMethod.POST, API + "/auth/login", API + "/auth/register", API + "/auth/forgot-password").permitAll()
+                .requestMatchers(HttpMethod.POST, API + "/auth/login", API + "/auth/forgot-password",
+                        API + "/auth/register/request-otp", API + "/auth/register/verify-otp").permitAll()
                 .requestMatchers(HttpMethod.GET,
-                        API + "/settings",
+                        API + "/settings", API + "/settings/pickup-locations",
                         API + "/categories",
                         API + "/foods", API + "/foods/**",
                         API + "/menus", API + "/menus/**",
@@ -68,6 +69,9 @@ public class SecurityConfig {
                         API + "/subscription-plans").permitAll()
                 .requestMatchers(HttpMethod.POST, API + "/coupons/validate", API + "/contact-messages").permitAll()
                 .requestMatchers(API + "/auth/**", API + "/users/me", API + "/users/me/**").authenticated()
+                // Customers place and read their own orders; the customer always comes from the token.
+                .requestMatchers(HttpMethod.POST, API + "/orders").authenticated()
+                .requestMatchers(HttpMethod.GET, API + "/orders/my").authenticated()
                 .anyRequest().hasRole("ADMIN"))
             .oauth2ResourceServer(o -> o
                 .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))

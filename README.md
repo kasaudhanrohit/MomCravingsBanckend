@@ -25,6 +25,9 @@ Requires JDK 21+ and Maven 3.9+.
        admin-email: admin@momcravings.in
        admin-password: Admin@123
        demo-customers: true
+     mail:
+       # No SMTP locally: registration codes are printed in the API log.
+       log-codes: true
    ```
 
 2. Start the API on http://localhost:8080:
@@ -74,6 +77,10 @@ Health check: `GET /actuator/health/liveness`.
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | no | | Creates this admin on startup if the email isn't registered yet. Changing them later does **not** reset the password |
 | `ADMIN_NAME`, `ADMIN_MOBILE` | no | `MomCravings Admin`, `9876500001` | Details of that admin account |
 | `SEED_DEMO_CUSTOMERS` | no | `false` | Creates `priya@example.com` / `rahul@example.com` with password `Customer@123` |
+| `MAIL_HOST`, `MAIL_PORT` | for registration | `587` | SMTP server that sends registration codes, e.g. `smtp-relay.brevo.com`. Without it, registration answers 503 |
+| `MAIL_USERNAME`, `MAIL_PASSWORD` | with most SMTP servers | | SMTP login (for Gmail, an app password) |
+| `MAIL_FROM` | no | `MomCravings <no-reply@momcravings.in>` | Sender. Must be an address the SMTP provider lets you send from |
+| `MAIL_LOG_CODES` | no | `false` | Local development only: without `MAIL_HOST`, write codes to the log instead of emailing them |
 | `DB_POOL_SIZE` | no | `5` | Max database connections |
 | `PORT` | no | `8080` | Set by Render |
 
@@ -88,10 +95,13 @@ Base path `/api/v1`. Errors are ProblemDetail JSON: `{status, title, detail, err
 
 | Endpoint | Access |
 | --- | --- |
-| `POST /auth/login`, `/auth/register`, `/auth/forgot-password` | public |
+| `POST /auth/login`, `/auth/forgot-password` | public |
+| `POST /auth/register/request-otp`, `/auth/register/verify-otp` | public |
 | `GET /auth/me`, `POST /auth/logout` | signed in |
 | `GET, PUT /users/me`, `PUT /users/me/password`, `POST /users/me/addresses`, `PUT, DELETE /users/me/addresses/{id}` | signed in |
 | `GET /settings` · `PUT /settings` | public · admin |
+| `GET /settings/pickup-locations` | public |
+| `POST /orders`, `GET /orders/my` | signed in (own orders only) |
 | `GET /categories` · `POST`, `PUT /{id}`, `DELETE /{id}` | public · admin |
 | `GET /foods` (`search, categoryId, mealType, dietType, minPrice, maxPrice, availableOnly, sort`, or `ids=a&ids=b`), `GET /foods/slug/{slug}` | public |
 | `POST /foods`, `PUT /foods/{id}`, `PATCH /foods/{id}/availability`, `DELETE /foods/{id}` | admin |
@@ -106,4 +116,20 @@ Tokens last 8 hours. They are stateless: blocking a user stops their access to a
 
 ### Not built yet
 
-Orders, payments, customer subscriptions, delivery, the admin dashboard and reports are frontend Phases 3–5. No endpoints exist for them yet. Password-reset emails are not sent.
+Order details, admin order management, payments, customer subscriptions, delivery, the admin dashboard and reports are frontend Phases 4–5. No endpoints exist for them yet.
+
+- Orders accept only `paymentMethod: "COD"`; `ONLINE` is refused with 400 until a payment gateway is added.
+- Password-reset emails are not sent: `POST /auth/forgot-password` only returns its standard message.
+
+### Registering (email OTP)
+
+1. `POST /auth/register/request-otp` with `{fullName, email, mobile, password}`: 409 with the field if the email or mobile is taken, otherwise 202 `{verificationId, channel, destination, expiresAt, attemptsLeft, resendAfterSeconds}` and a 6-digit code is emailed. No account exists yet; the details wait in `otp_verifications` with the password already hashed. A second request for the same email within 60 seconds gives 429 with `retryAfterSeconds`; after that it replaces the earlier code.
+2. `POST /auth/register/verify-otp` with `{verificationId, code}`: 201 with the new user (no token: the customer logs in next). A wrong code gives 400 with `attemptsLeft`. The third wrong code, an expired code (10 minutes) or a used one gives 410, and the customer starts again.
+
+Production sends from the Gmail account `apnaattaflourmill@gmail.com` (`render.yaml`: `smtp.gmail.com`, port 587). Set `MAIL_PASSWORD` in Render to a Gmail **App Password** (Google Account > Security > 2-Step Verification > App passwords), not the normal Gmail password. Gmail allows about 500 emails a day from a personal account.
+
+Codes are stored only as BCrypt hashes. The `channel` column (`EMAIL`, later `SMS`) and the `OtpSender` interface are where mobile OTP plugs in. The old one-step `POST /auth/register` no longer exists.
+
+### Placing an order
+
+`POST /orders` takes dish ids and quantities, never prices. It checks, in this order: the time slot exists, the date and meal are still open (`OrderingRules`: working days, today up to 6 days ahead, before the cut-off time), every dish is available and served at that meal, the minimum order value, the coupon, and the address (one of the customer's own) or pickup point. Errors carry the field in `errors` (`slotId`, `scheduledDate`, `couponCode`, `addressId`, `pickupLocationId`, `paymentMethod`); a sold-out or unknown dish gives 409. New orders start `PENDING`.

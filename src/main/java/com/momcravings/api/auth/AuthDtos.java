@@ -20,6 +20,18 @@ public final class AuthDtos {
             // BCrypt only uses the first 72 bytes.
             @NotBlank @Size(min = 8, max = 72) String password) {}
 
+    /** Step 2 of registration: the 6-digit code sent in step 1 (POST /auth/register/request-otp). */
+    public record VerifyOtpRequest(
+            @NotBlank @Size(max = 40) String verificationId,
+            @NotBlank @Pattern(regexp = "^\\d{6}$", message = "must be the 6-digit code") String code) {}
+
+    /**
+     * Answer to step 1. expiresAt is epoch milliseconds; a new code can be requested after resendAfterSeconds.
+     * channel is EMAIL for now (SMS later); destination is where the code was sent.
+     */
+    public record OtpChallenge(String verificationId, String channel, String destination, long expiresAt,
+                               int attemptsLeft, int resendAfterSeconds) {}
+
     public record ForgotPasswordRequest(@NotBlank @Email String email) {}
 
     public record UpdateProfileRequest(

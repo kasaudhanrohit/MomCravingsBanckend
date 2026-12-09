@@ -23,3 +23,16 @@ services:
         sync: false
       - key: SEED_DEMO_CUSTOMERS
         value: "false"
+      # Registration codes are sent from this Gmail account (see README). Without MAIL_HOST nobody can register.
+      - key: MAIL_HOST
+        value: smtp.gmail.com
+      - key: MAIL_PORT
+        value: "587"
+      - key: MAIL_USERNAME
+        value: apnaattaflourmill@gmail.com
+      # Gmail App Password (Google Account > Security > 2-Step Verification > App passwords). Never commit it.
+      - key: MAIL_PASSWORD
+        sync: false
+      # Gmail only sends from the signed-in account.
+      - key: MAIL_FROM
+        value: MomCravings <apnaattaflourmill@gmail.com>

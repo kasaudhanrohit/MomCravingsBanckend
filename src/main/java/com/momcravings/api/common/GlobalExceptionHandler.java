@@ -40,7 +40,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ProblemDetail> handleApi(ApiException ex) {
-        return ResponseEntity.status(ex.status()).body(problem(ex.status(), ex.title(), ex.getMessage(), ex.errors()));
+        ProblemDetail body = problem(ex.status(), ex.title(), ex.getMessage(), ex.errors());
+        ex.properties().forEach(body::setProperty);
+        return ResponseEntity.status(ex.status()).body(body);
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

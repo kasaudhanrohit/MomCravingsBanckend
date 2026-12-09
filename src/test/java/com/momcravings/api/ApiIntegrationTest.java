@@ -21,7 +21,10 @@ import java.time.ZoneId;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import com.momcravings.api.otp.EmailOtpSender;
+import com.momcravings.api.otp.OtpVerification;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -29,6 +32,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
@@ -65,6 +69,14 @@ class ApiIntegrationTest {
     MockMvc mvc;
     @Autowired
     ObjectMapper json;
+    /** Stands in for SMTP: the tests read the emailed code from it. */
+    @MockitoBean
+    EmailOtpSender mail;
+
+    @BeforeEach
+    void mailChannel() {
+        org.mockito.Mockito.when(mail.channel()).thenReturn(OtpVerification.Channel.EMAIL);
+    }
 
     // ---- Public catalogue -------------------------------------------------------------------
 
@@ -175,14 +187,192 @@ class ApiIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors.currentPassword").value("Incorrect"));
 
-        mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content("""
+    }
+
+    // ---- Registration with email OTP ---------------------------------------------------------
+
+    @Test
+    void registrationNeedsTheEmailedCode() throws Exception {
+        String details = """
+                {"fullName":"New Person","email":"New@Example.com","mobile":"9000000001","password":"Secret@123"}""";
+        // The old one-step endpoint is gone: an account can't be created without the code.
+        mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content(details))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/v1/auth/register/request-otp").contentType(MediaType.APPLICATION_JSON).content("""
                         {"fullName":"New Person","email":"rahul@example.com","mobile":"9000000001","password":"Secret@123"}"""))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.errors.email").value("Already registered"));
-        mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content("""
-                        {"fullName":"New Person","email":"new@example.com","mobile":"9000000001","password":"Secret@123"}"""))
+
+        // Three wrong codes discard the pending signup; even the right code is refused afterwards.
+        JsonNode first = requestOtp(details);
+        org.assertj.core.api.Assertions.assertThat(first.get("destination").asText()).isEqualTo("new@example.com");
+        org.assertj.core.api.Assertions.assertThat(first.get("attemptsLeft").asInt()).isEqualTo(3);
+        org.assertj.core.api.Assertions.assertThat(first.get("channel").asText()).isEqualTo("EMAIL");
+        String id = first.get("verificationId").asText();
+        String code = lastCode("new@example.com");
+        String wrong = code.equals("000000") ? "111111" : "000000";
+        verifyOtp(id, wrong).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.attemptsLeft").value(2))
+                .andExpect(jsonPath("$.errors.code").value("Incorrect code"));
+        verifyOtp(id, wrong).andExpect(status().isBadRequest()).andExpect(jsonPath("$.attemptsLeft").value(1))
+                .andExpect(jsonPath("$.detail").value("That code is incorrect. You have 1 attempt left."));
+        verifyOtp(id, wrong).andExpect(status().isGone()).andExpect(jsonPath("$.attemptsLeft").value(0));
+        verifyOtp(id, code).andExpect(status().isGone());
+        verifyOtp(id, "12ab").andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors.code").exists());
+
+        // Start again: a new code; asking for yet another one straight away is throttled.
+        String id2 = requestOtp(details).get("verificationId").asText();
+        String code2 = lastCode("new@example.com");
+        mvc.perform(post("/api/v1/auth/register/request-otp").contentType(MediaType.APPLICATION_JSON).content(details))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.retryAfterSeconds").isNumber());
+        verifyOtp(id2, code2).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.email").value("new@example.com"))
+                .andExpect(jsonPath("$.role").value("CUSTOMER"))
+                .andExpect(jsonPath("$.accessToken").doesNotExist());
+        // Used codes can't be replayed, and the new account signs in normally.
+        verifyOtp(id2, code2).andExpect(status().isGone());
+        login("new@example.com", "Secret@123");
+    }
+
+    private JsonNode requestOtp(String details) throws Exception {
+        return body(mvc.perform(post("/api/v1/auth/register/request-otp").contentType(MediaType.APPLICATION_JSON).content(details))
+                .andExpect(status().isAccepted()));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions verifyOtp(String id, String code) throws Exception {
+        return mvc.perform(post("/api/v1/auth/register/verify-otp").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"verificationId\":\"" + id + "\",\"code\":\"" + code + "\"}"));
+    }
+
+    /** The code most recently "emailed" to the address. */
+    private String lastCode(String email) {
+        org.mockito.ArgumentCaptor<String> code = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(mail, org.mockito.Mockito.atLeastOnce())
+                .send(org.mockito.ArgumentMatchers.eq(email), org.mockito.ArgumentMatchers.any(), code.capture(), org.mockito.ArgumentMatchers.any());
+        return code.getValue();
+    }
+
+    /** Registers through both OTP steps and signs in. */
+    private String registerAndLogin(String fullName, String email, String mobile, String password) throws Exception {
+        String id = requestOtp("{\"fullName\":\"" + fullName + "\",\"email\":\"" + email + "\",\"mobile\":\"" + mobile
+                + "\",\"password\":\"" + password + "\"}").get("verificationId").asText();
+        verifyOtp(id, lastCode(email)).andExpect(status().isCreated());
+        return login(email, password);
+    }
+
+    // ---- Orders (Phase 3 checkout) ---------------------------------------------------------
+
+    @Test
+    void pickupLocationsArePublic() throws Exception {
+        mvc.perform(get("/api/v1/settings/pickup-locations"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].id").value("pl-sector-63"))
+                .andExpect(jsonPath("$[0].mapUrl").doesNotExist());
+    }
+
+    @Test
+    void customerPlacesOrders() throws Exception {
+        String token = registerAndLogin("Order Tester", "orders@example.com", "9000000077", "Secret@123");
+        String addressId = body(mvc.perform(auth(post("/api/v1/users/me/addresses"), token).contentType(MediaType.APPLICATION_JSON).content("""
+                        {"label":"Home","line1":"B-12","city":"Noida","state":"Uttar Pradesh","pincode":"201301","isDefault":true}"""))
+                .andExpect(status().isOk())).at("/addresses/0/id").asText();
+
+        // The next working day (Mon-Sat) after today: its cut-off times are always in the future.
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Kolkata"));
+        LocalDate date = today.plusDays(1);
+        if (date.getDayOfWeek() == java.time.DayOfWeek.SUNDAY) {
+            date = date.plusDays(1);
+        }
+        LocalDate sunday = today.with(java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.SUNDAY));
+
+        String lunchItems = "[{\"foodId\":\"f-roti-sabzi-box\",\"quantity\":2},{\"foodId\":\"f-dal-rice-box\",\"quantity\":1}]";
+        String delivery = order(lunchItems, "LUNCH-12:00", date, "\"fulfilmentType\":\"DELIVERY\",\"addressId\":\"" + addressId + "\"", "COD", "\"couponCode\":\"welcome50\",");
+
+        mvc.perform(post("/api/v1/orders").contentType(MediaType.APPLICATION_JSON).content(delivery))
+                .andExpect(status().isUnauthorized());
+
+        // 2 x 89 + 79 = 257; WELCOME50 takes 50 off; 207 is below free delivery (299), so 30 delivery.
+        mvc.perform(auth(post("/api/v1/orders"), token).contentType(MediaType.APPLICATION_JSON).content(delivery))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.user.role").value("CUSTOMER"));
+                .andExpect(jsonPath("$.orderNumber").value(org.hamcrest.Matchers.startsWith("MC-")))
+                .andExpect(jsonPath("$.customerName").value("Order Tester"))
+                .andExpect(jsonPath("$.items[0].unitPrice").value(89))
+                .andExpect(jsonPath("$.items[0].lineTotal").value(178))
+                .andExpect(jsonPath("$.subtotal").value(257))
+                .andExpect(jsonPath("$.discount").value(50))
+                .andExpect(jsonPath("$.couponCode").value("WELCOME50"))
+                .andExpect(jsonPath("$.deliveryCharge").value(30))
+                .andExpect(jsonPath("$.total").value(237))
+                .andExpect(jsonPath("$.deliveryAddress.id").value(addressId))
+                .andExpect(jsonPath("$.pickupLocationId").doesNotExist())
+                .andExpect(jsonPath("$.scheduledDate").value(date.toString()))
+                .andExpect(jsonPath("$.slot.label").value("12:00 PM – 1:00 PM"))
+                .andExpect(jsonPath("$.slot.period").value("LUNCH"))
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.history[0].status").value("PENDING"))
+                .andExpect(jsonPath("$.history[0].at").isString());
+
+        // Pickup: no delivery charge.
+        mvc.perform(auth(post("/api/v1/orders"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(order("[{\"foodId\":\"f-special-dinner-box\",\"quantity\":1}]", "DINNER-19:30", date,
+                                "\"fulfilmentType\":\"PICKUP\",\"pickupLocationId\":\"pl-sector-62\"", "COD", "")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.deliveryCharge").value(0))
+                .andExpect(jsonPath("$.total").value(129))
+                .andExpect(jsonPath("$.pickupLocationId").value("pl-sector-62"))
+                .andExpect(jsonPath("$.deliveryAddress").doesNotExist());
+
+        String home = "\"fulfilmentType\":\"DELIVERY\",\"addressId\":\"" + addressId + "\"";
+        // A lunch-only dish in a dinner slot.
+        mvc.perform(auth(post("/api/v1/orders"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(order(lunchItems, "DINNER-19:30", date, home, "COD", "")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(containsString("only served at lunch")));
+        // Kitchen closed on Sundays (or too far ahead when today is Sunday).
+        mvc.perform(auth(post("/api/v1/orders"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(order(lunchItems, "LUNCH-12:00", sunday, home, "COD", "")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.scheduledDate").exists());
+        mvc.perform(auth(post("/api/v1/orders"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(order(lunchItems, "LUNCH-03:00", date, home, "COD", "")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.slotId").exists());
+        mvc.perform(auth(post("/api/v1/orders"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(order(lunchItems, "LUNCH-12:00", date, "\"fulfilmentType\":\"DELIVERY\",\"addressId\":\"a-not-mine\"", "COD", "")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.addressId").exists());
+        mvc.perform(auth(post("/api/v1/orders"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(order(lunchItems, "LUNCH-12:00", date, home, "ONLINE", "")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.paymentMethod").exists());
+        // Below the ₹99 minimum order.
+        mvc.perform(auth(post("/api/v1/orders"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(order("[{\"foodId\":\"f-mini-lunch-box\",\"quantity\":1}]", "LUNCH-12:00", date, home, "COD", "")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("The minimum order value is ₹99."));
+        // Coupon below its minimum: rejected, not silently dropped.
+        mvc.perform(auth(post("/api/v1/orders"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(order("[{\"foodId\":\"f-roti-sabzi-box\",\"quantity\":2}]", "LUNCH-12:00", date, home, "COD", "\"couponCode\":\"THALI20\",")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.couponCode").exists());
+        mvc.perform(auth(post("/api/v1/orders"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(order("[{\"foodId\":\"f-unknown\",\"quantity\":1}]", "LUNCH-12:00", date, home, "COD", "")))
+                .andExpect(status().isConflict());
+
+        mvc.perform(auth(get("/api/v1/orders/my"), token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].fulfilmentType").value("PICKUP"));
+        // Another customer sees only their own orders.
+        mvc.perform(auth(get("/api/v1/orders/my"), login("rahul@example.com", "Customer@123")))
+                .andExpect(jsonPath("$", hasSize(0)));
+    }
+
+    private static String order(String items, String slotId, LocalDate date, String fulfilment, String payment, String extra) {
+        return "{" + extra + "\"items\":" + items + ",\"slotId\":\"" + slotId + "\",\"scheduledDate\":\"" + date + "\","
+                + fulfilment + ",\"paymentMethod\":\"" + payment + "\"}";
     }
 
     @Test

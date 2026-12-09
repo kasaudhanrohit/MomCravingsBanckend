@@ -73,3 +73,12 @@ app:
     admin-mobile: ${ADMIN_MOBILE:9876500001}
     # Creates the demo customers from the frontend README (priya@example.com, rahul@example.com).
     demo-customers: ${SEED_DEMO_CUSTOMERS:false}
+  mail:
+    # SMTP server for registration codes, e.g. smtp-relay.brevo.com / smtp.gmail.com (port 587, STARTTLS).
+    host: ${MAIL_HOST:}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    from: ${MAIL_FROM:MomCravings <no-reply@momcravings.in>}
+    # Local development only: without MAIL_HOST, print codes to the log instead of emailing them.
+    log-codes: ${MAIL_LOG_CODES:false}

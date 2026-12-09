@@ -44,6 +44,18 @@ public class BusinessSettings {
 
     protected BusinessSettings() {}
 
+    public String getLunchFrom() { return lunchFrom; }
+    public String getLunchTo() { return lunchTo; }
+    public String getLunchCutoff() { return lunchCutoff; }
+    public String getDinnerFrom() { return dinnerFrom; }
+    public String getDinnerTo() { return dinnerTo; }
+    public String getDinnerCutoff() { return dinnerCutoff; }
+    public int getDeliveryCharge() { return deliveryCharge; }
+    public int getFreeDeliveryAbove() { return freeDeliveryAbove; }
+    public int getMinimumOrderAmount() { return minimumOrderAmount; }
+    public List<String> getWorkingDays() { return workingDays; }
+    public List<String> getPickupLocationIds() { return pickupLocationIds; }
+
     public SettingsDto toDto() {
         return new SettingsDto(businessName, tagline, logoUrl, contactNumber, whatsappNumber, email, address,
                 lunchFrom, lunchTo, lunchCutoff, dinnerFrom, dinnerTo, dinnerCutoff,
