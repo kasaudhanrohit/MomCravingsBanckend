@@ -77,9 +77,10 @@ Health check: `GET /actuator/health/liveness`.
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | no | | Creates this admin on startup if the email isn't registered yet. Changing them later does **not** reset the password |
 | `ADMIN_NAME`, `ADMIN_MOBILE` | no | `MomCravings Admin`, `9876500001` | Details of that admin account |
 | `SEED_DEMO_CUSTOMERS` | no | `false` | Creates `priya@example.com` / `rahul@example.com` with password `Customer@123` |
-| `MAIL_HOST`, `MAIL_PORT` | for registration | `587` | SMTP server that sends registration codes, e.g. `smtp-relay.brevo.com`. Without it, registration answers 503 |
+| `MAIL_HOST`, `MAIL_PORT` | for registration | `587` | SMTP server that sends registration codes, e.g. `smtp.gmail.com`. Used only when `MAIL_RELAY_URL` isn't set. With neither, registration answers 503 |
 | `MAIL_USERNAME`, `MAIL_PASSWORD` | with most SMTP servers | | SMTP login (for Gmail, an app password) |
-| `MAIL_FROM` | no | `MomCravings <no-reply@momcravings.in>` | Sender. Must be an address the SMTP provider lets you send from |
+| `MAIL_FROM` | no | `MomCravings <no-reply@momcravings.in>` | Sender for SMTP. The mailer sets its own sender |
+| `MAIL_RELAY_URL`, `MAIL_RELAY_SECRET` | for registration on Render | | The MomCravings mailer's `/send` URL (`https://`, plain `http://` only for localhost) and its shared secret. When set, codes are sent through the mailer instead of SMTP. Needed on Render's free tier, which blocks SMTP ports. Setting only one of them stops the API at startup |
 | `MAIL_LOG_CODES` | no | `false` | Local development only: without `MAIL_HOST`, write codes to the log instead of emailing them |
 | `DB_POOL_SIZE` | no | `5` | Max database connections |
 | `PORT` | no | `8080` | Set by Render |
@@ -126,7 +127,9 @@ Order details, admin order management, payments, customer subscriptions, deliver
 1. `POST /auth/register/request-otp` with `{fullName, email, mobile, password}`: 409 with the field if the email or mobile is taken, otherwise 202 `{verificationId, channel, destination, expiresAt, attemptsLeft, resendAfterSeconds}` and a 6-digit code is emailed. No account exists yet; the details wait in `otp_verifications` with the password already hashed. A second request for the same email within 60 seconds gives 429 with `retryAfterSeconds`; after that it replaces the earlier code.
 2. `POST /auth/register/verify-otp` with `{verificationId, code}`: 201 with the new user (no token: the customer logs in next). A wrong code gives 400 with `attemptsLeft`. The third wrong code, an expired code (10 minutes) or a used one gives 410, and the customer starts again.
 
-Production sends from the Gmail account `apnaattaflourmill@gmail.com` (`render.yaml`: `smtp.gmail.com`, port 587). Set `MAIL_PASSWORD` in Render to a Gmail **App Password** (Google Account > Security > 2-Step Verification > App passwords), not the normal Gmail password. Gmail allows about 500 emails a day from a personal account.
+Codes are sent from `apnaattaflourmill@gmail.com`. Render's free tier blocks SMTP ports, so production calls the **MomCravings mailer**, a small Node.js service (`mom-craving-nodejs` repository) hosted on Vercel at `https://mom-craving-nodejs.vercel.app`. It sends through Gmail with an App Password. The API posts `{to, subject, text}` to `MAIL_RELAY_URL` with `Authorization: Bearer <MAIL_RELAY_SECRET>`. The codes themselves (generation, hashing, attempts, expiry) stay in this API. See that repository's README for the server setup. Gmail allows about 500 emails a day from a personal account.
+
+Locally, either run the mailer (`MAIL_RELAY_URL=http://localhost:3100/send`), use Gmail SMTP directly (`MAIL_HOST=smtp.gmail.com` and the App Password in `MAIL_PASSWORD`), or set `MAIL_LOG_CODES=true`.
 
 Codes are stored only as BCrypt hashes. The `channel` column (`EMAIL`, later `SMS`) and the `OtpSender` interface are where mobile OTP plugs in. The old one-step `POST /auth/register` no longer exists.
 

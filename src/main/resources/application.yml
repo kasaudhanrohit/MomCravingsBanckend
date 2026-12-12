@@ -39,6 +39,11 @@ spring:
           time_zone: UTC
   flyway:
     enabled: true
+  # Timeouts for outgoing HTTP calls (RestClient), e.g. the MomCravings mailer.
+  http:
+    client:
+      connect-timeout: 10s
+      read-timeout: 15s
   jackson:
     # Optional fields (mrp, maxDiscount, note, ...) are left out instead of sent as null,
     # matching the frontend models where they are declared `field?: type`.
@@ -74,7 +79,7 @@ app:
     # Creates the demo customers from the frontend README (priya@example.com, rahul@example.com).
     demo-customers: ${SEED_DEMO_CUSTOMERS:false}
   mail:
-    # SMTP server for registration codes, e.g. smtp-relay.brevo.com / smtp.gmail.com (port 587, STARTTLS).
+    # SMTP server for registration codes, e.g. smtp.gmail.com (port 587, STARTTLS).
     host: ${MAIL_HOST:}
     port: ${MAIL_PORT:587}
     username: ${MAIL_USERNAME:}
@@ -82,3 +87,7 @@ app:
     from: ${MAIL_FROM:MomCravings <no-reply@momcravings.in>}
     # Local development only: without MAIL_HOST, print codes to the log instead of emailing them.
     log-codes: ${MAIL_LOG_CODES:false}
+    # MomCravings mailer (Node.js service, mom-craving-nodejs repository on Vercel, sends through Gmail). When both
+    # are set it is used instead of SMTP, which Render's free tier blocks. URL of its /send endpoint, https://.
+    relay-url: ${MAIL_RELAY_URL:}
+    relay-secret: ${MAIL_RELAY_SECRET:}
