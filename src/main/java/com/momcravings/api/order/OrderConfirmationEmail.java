@@ -54,8 +54,7 @@ public record OrderConfirmationEmail(OrderDto order, SettingsDto settings, Picku
     private String intro() {
         return switch (kind) {
             case PLACED -> "Thank you for your order! We've received it and will confirm it shortly.";
-            case DELIVERED -> (delivery() ? "Your order has been delivered." : "Your order has been picked up.")
-                    + " Thank you for eating with MomCravings – we hope you enjoy every bite!";
+            case DELIVERED -> "Your order has been delivered. Thank you for eating with MomCravings – we hope you enjoy every bite!";
             case CANCELLED -> "We're sorry, your order has been cancelled by our kitchen.";
         };
     }
