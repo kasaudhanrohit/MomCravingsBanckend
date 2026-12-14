@@ -36,6 +36,11 @@ public class SettingsController {
     @PutMapping
     @Transactional
     public SettingsDto update(@Valid @RequestBody SettingsDto request) {
+        long known = pickupLocations.findAllById(request.pickupLocationIds()).size();
+        if (known != request.pickupLocationIds().stream().distinct().count()) {
+            throw new ApiException(org.springframework.http.HttpStatus.BAD_REQUEST, "Validation failed", "Unknown pickup point.",
+                    Map.of("pickupLocationIds", "Unknown pickup point"));
+        }
         BusinessSettings settings = load();
         settings.apply(request);
         return settings.toDto();

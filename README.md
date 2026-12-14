@@ -103,7 +103,13 @@ Base path `/api/v1`. Errors are ProblemDetail JSON: `{status, title, detail, err
 | `GET, PUT /users/me`, `PUT /users/me/password`, `POST /users/me/addresses`, `PUT, DELETE /users/me/addresses/{id}` | signed in |
 | `GET /settings` · `PUT /settings` | public · admin |
 | `GET /settings/pickup-locations` | public |
-| `POST /orders`, `GET /orders/my` | signed in (own orders only) |
+| `POST /orders`, `GET /orders/my`, `GET /orders/my/{id}`, `POST /orders/my/{id}/cancel` | signed in (own orders only) |
+| `POST /subscriptions`, `GET /subscriptions/my`, `GET /subscriptions/my/{id}`, `POST /subscriptions/my/{id}/skip`, `/pause`, `/resume`, `/cancel` | signed in (own subscriptions only) |
+| `GET /orders?from&to[&status][&search]`, `GET /orders/{id}`, `PATCH /orders/{id}/status`, `/delivery-person`, `/payment` | admin |
+| `GET /subscriptions[?status]`, `GET /subscriptions/{id}`, `POST /subscriptions/{id}/pause`, `/resume`, `/cancel`, `PATCH /subscriptions/{id}/payment` | admin |
+| `GET /admin/customers`, `PATCH /admin/customers/{id}/status` | admin |
+| `GET /admin/delivery-persons`, `POST`, `PUT /{id}`, `DELETE /{id}` | admin |
+| `GET /admin/pickup-locations`, `POST`, `PUT /{id}`, `DELETE /{id}` | admin |
 | `GET /categories` · `POST`, `PUT /{id}`, `DELETE /{id}` | public · admin |
 | `GET /foods` (`search, categoryId, mealType, dietType, minPrice, maxPrice, availableOnly, sort`, or `ids=a&ids=b`), `GET /foods/slug/{slug}` | public |
 | `POST /foods`, `PUT /foods/{id}`, `PATCH /foods/{id}/availability`, `DELETE /foods/{id}` | admin |
@@ -117,8 +123,6 @@ Base path `/api/v1`. Errors are ProblemDetail JSON: `{status, title, detail, err
 Tokens last 8 hours. They are stateless: blocking a user stops their access to account endpoints immediately, but a demoted admin keeps admin rights until their token expires.
 
 ### Not built yet
-
-Order details, admin order management, payments, customer subscriptions, delivery, the admin dashboard and reports are frontend Phases 4–5. No endpoints exist for them yet.
 
 - Orders accept only `paymentMethod: "COD"`; `ONLINE` is refused with 400 until a payment gateway is added.
 - Password-reset emails are not sent: `POST /auth/forgot-password` only returns its standard message.
@@ -137,6 +141,19 @@ Locally, either run the mailer (`MAIL_RELAY_URL=http://localhost:3100/send`), us
 When an order is placed, the customer gets an email (plain text and HTML) with the order number, date and slot, address or pickup point, items, coupon, delivery charge, total, payment and a "Track your order" link (`SITE_URL` + `my-orders/{id}`). `OrderService` publishes `OrderPlacedEvent`; `OrderNotifier` sends the email **after the order is committed and on a background thread**, through the same `Mailer` as registration codes. A slow or failing mailer never delays or fails the order: failures are only logged (`Order confirmation for MC-... not sent`). Without `MAIL_RELAY_URL` or `MAIL_HOST` no email is sent. Customer-entered text is HTML-escaped.
 
 Codes are stored only as BCrypt hashes. The `channel` column (`EMAIL`, later `SMS`) and the `OtpSender` interface are where mobile OTP plugs in. The old one-step `POST /auth/register` no longer exists.
+
+### Kitchen admin (Phase 5)
+
+Every path under `/orders`, `/subscriptions` and `/admin` other than the customer ones above needs the ADMIN role. The frontend builds its dashboard and reports from these lists, so there are no separate dashboard or report endpoints.
+
+- **Orders.** `GET /orders?from=2026-12-01&to=2026-12-14` lists orders whose meal falls in the range (at most 120 days apart, newest meal first, up to 2000), optionally filtered by `status` and `search` (order number, customer name or mobile). `PATCH /orders/{id}/status` with `{status, note?}` follows `OrderFlow`: forward to any later step of the order's flow (Pending → Confirmed → Preparing → Out for delivery or Ready for pickup → Delivered), or Cancelled until it is delivered; anything else is 409 naming the allowed steps. Each change is added to the order's history.
+- **Payments.** Orders and subscriptions carry `paymentStatus`: `COD_PENDING` or `COD_COLLECTED`. A cash order becomes collected when it is marked Delivered; `PATCH .../payment` with `{paymentStatus}` sets it by hand (for example a subscription paid with the first meal).
+- **Riders.** `delivery_persons` (name, unique mobile, vehicle, active). `PATCH /orders/{id}/delivery-person` with `{deliveryPersonId}` (or `null`) assigns an active rider to an open delivery order. A rider with open orders can't be deleted (409); mark them inactive instead.
+- **Pickup points.** `/admin/pickup-locations` lists all of them; customers see only those in the settings' `pickupLocationIds`, which must all exist (400 otherwise). A point used by orders can't be deleted (409); deleting an unused one also removes it from the settings.
+- **Customers.** `GET /admin/customers` returns `{user, orders, spent, lastOrderAt?, liveSubscriptions}` per customer (admins aren't listed; `spent` leaves out cancelled orders). `PATCH /admin/customers/{id}/status` with `{status: "BLOCKED" | "ACTIVE"}`; a blocked customer can't sign in and their current token is refused.
+- **Subscriptions.** `GET /subscriptions` lists every customer's subscriptions (settled, newest first, up to 1000). Pause, resume and cancel follow the same rules as for the customer.
+
+Migration `V6__admin_operations.sql` adds the payment columns, the riders table and indexes.
 
 ### Placing an order
 

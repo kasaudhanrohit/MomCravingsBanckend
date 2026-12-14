@@ -3,9 +3,11 @@ package com.momcravings.api.order;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -20,11 +22,14 @@ import com.momcravings.api.common.Ids;
 import com.momcravings.api.coupon.Coupon;
 import com.momcravings.api.coupon.CouponRepository;
 import com.momcravings.api.coupon.CouponRules;
+import com.momcravings.api.delivery.DeliveryPerson;
+import com.momcravings.api.delivery.DeliveryPersonRepository;
 import com.momcravings.api.order.OrderDtos.FulfilmentType;
 import com.momcravings.api.order.OrderDtos.Item;
 import com.momcravings.api.order.OrderDtos.ItemRequest;
 import com.momcravings.api.order.OrderDtos.OrderDto;
 import com.momcravings.api.order.OrderDtos.PaymentMethod;
+import com.momcravings.api.order.OrderDtos.PaymentStatus;
 import com.momcravings.api.order.OrderDtos.PlaceOrderRequest;
 import com.momcravings.api.order.OrderDtos.Status;
 import com.momcravings.api.settings.BusinessSettings;
@@ -46,6 +51,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class OrderService {
 
+    /** Longest date range the admin order list accepts, and the most orders it returns. */
+    public static final int MAX_RANGE_DAYS = 120;
+    public static final int MAX_RESULTS = 2000;
+
     private final OrderRepository orders;
     private final AccountService accounts;
     private final CatalogService catalog;
@@ -54,10 +63,11 @@ public class OrderService {
     private final PickupLocationRepository pickupLocations;
     private final Clock clock;
     private final ApplicationEventPublisher events;
+    private final DeliveryPersonRepository deliveryPersons;
 
     public OrderService(OrderRepository orders, AccountService accounts, CatalogService catalog, CouponRepository coupons,
                         SettingsRepository settings, PickupLocationRepository pickupLocations, Clock clock,
-                        ApplicationEventPublisher events) {
+                        ApplicationEventPublisher events, DeliveryPersonRepository deliveryPersons) {
         this.orders = orders;
         this.accounts = accounts;
         this.catalog = catalog;
@@ -66,6 +76,7 @@ public class OrderService {
         this.pickupLocations = pickupLocations;
         this.clock = clock;
         this.events = events;
+        this.deliveryPersons = deliveryPersons;
     }
 
     public OrderDto place(String userId, PlaceOrderRequest request) {
@@ -148,7 +159,7 @@ public class OrderService {
         Order order = own(userId, orderId);
         if (order.getStatus() != Status.PENDING && order.getStatus() != Status.CONFIRMED) {
             throw ApiException.conflict("Order can't be cancelled",
-                    "This order is already " + order.getStatus().name().toLowerCase(java.util.Locale.ROOT).replace('_', ' ') + ".", null, null);
+                    "This order is already " + label(order.getStatus()) + ".", null, null);
         }
         BusinessSettings s = settings.findById(BusinessSettings.ID).orElseThrow(() -> ApiException.notFound("Business settings"));
         if (!LocalDateTime.now(clock).isBefore(OrderingRules.cutoffAt(s, order.getScheduledDate(), order.getSlot().period()))) {
@@ -157,6 +168,82 @@ public class OrderService {
         }
         order.cancel(clock.instant(), "Cancelled by customer");
         return order.toDto();
+    }
+
+    // ---- Admin --------------------------------------------------------------------------------
+
+    /**
+     * Orders whose meal falls between {@code from} and {@code to} (inclusive), newest meal first. Optional
+     * filters: status, and a search over order number, customer name and mobile.
+     */
+    @Transactional(readOnly = true)
+    public List<OrderDto> search(LocalDate from, LocalDate to, Status status, String search) {
+        if (to.isBefore(from) || ChronoUnit.DAYS.between(from, to) > MAX_RANGE_DAYS) {
+            throw ApiException.badRequest("Invalid range", "'to' must be on or after 'from' and at most " + MAX_RANGE_DAYS + " days later.");
+        }
+        String term = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
+        return orders.findByScheduledDateBetweenOrderByScheduledDateDescCreatedAtDesc(from, to, PageRequest.of(0, MAX_RESULTS))
+                .stream().map(Order::toDto)
+                .filter(o -> status == null || o.status() == status)
+                .filter(o -> term.isEmpty() || o.orderNumber().toLowerCase(Locale.ROOT).contains(term)
+                        || o.customerName().toLowerCase(Locale.ROOT).contains(term) || o.customerMobile().contains(term))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public OrderDto get(String orderId) {
+        return find(orderId).toDto();
+    }
+
+    /** Moves the order along its flow (OrderFlow); anything else is a 409 that names the allowed steps. */
+    public OrderDto updateStatus(String orderId, Status next, String note) {
+        Order order = find(orderId);
+        List<Status> allowed = OrderFlow.next(order.getFulfilmentType(), order.getStatus());
+        if (!allowed.contains(next)) {
+            String detail = allowed.isEmpty()
+                    ? "This order is already " + label(order.getStatus()) + "."
+                    : "A " + label(order.getStatus()) + " order can move to: "
+                        + String.join(", ", allowed.stream().map(OrderService::label).toList()) + ".";
+            throw ApiException.conflict("Status not allowed", detail, "status", "Not allowed");
+        }
+        String text = note == null || note.isBlank() ? (next == Status.CANCELLED ? "Cancelled by the kitchen" : null) : note.trim();
+        order.moveTo(next, clock.instant(), text);
+        return order.toDto();
+    }
+
+    /** Only delivery orders that are still open get a rider; null removes the rider. */
+    public OrderDto assignDeliveryPerson(String orderId, String deliveryPersonId) {
+        Order order = find(orderId);
+        if (order.getFulfilmentType() != FulfilmentType.DELIVERY) {
+            throw ApiException.badRequest("Not a delivery order", "Pickup orders don't need a rider.");
+        }
+        if (OrderFlow.isFinished(order.getStatus())) {
+            throw ApiException.conflict("Order finished", "This order is already " + label(order.getStatus()) + ".", null, null);
+        }
+        if (deliveryPersonId != null && !deliveryPersonId.isBlank()) {
+            DeliveryPerson person = deliveryPersons.findById(deliveryPersonId)
+                    .filter(DeliveryPerson::isActive)
+                    .orElseThrow(() -> invalid("Unknown rider", "Please choose one of the active riders.", "deliveryPersonId", "Unknown rider"));
+            order.assignDeliveryPerson(person.getId());
+        } else {
+            order.assignDeliveryPerson(null);
+        }
+        return order.toDto();
+    }
+
+    public OrderDto setPaymentStatus(String orderId, PaymentStatus paymentStatus) {
+        Order order = find(orderId);
+        order.setPaymentStatus(paymentStatus);
+        return order.toDto();
+    }
+
+    private Order find(String orderId) {
+        return orders.findById(orderId).orElseThrow(() -> ApiException.notFound("Order"));
+    }
+
+    /** OUT_FOR_DELIVERY -> "out for delivery". */
+    private static String label(Status status) {
+        return status.name().toLowerCase(Locale.ROOT).replace('_', ' ');
     }
 
     private Order own(String userId, String orderId) {

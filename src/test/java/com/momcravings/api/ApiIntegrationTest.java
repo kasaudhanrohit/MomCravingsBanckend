@@ -511,10 +511,162 @@ class ApiIntegrationTest {
         mvc.perform(auth(post(base + "/cancel"), token)).andExpect(status().isConflict());
         mvc.perform(auth(get(base), token)).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
         // The lunch slot is free again.
-        mvc.perform(auth(post("/api/v1/subscriptions"), token).contentType(MediaType.APPLICATION_JSON)
+        String monthly = body(mvc.perform(auth(post("/api/v1/subscriptions"), token).contentType(MediaType.APPLICATION_JSON)
                         .content(subscribe("p-monthly-lunch", start, addressId, "COD")))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.schedule", hasSize(26)));
+                .andExpect(jsonPath("$.paymentStatus").value("COD_PENDING"))
+                .andExpect(jsonPath("$.schedule", hasSize(26)))).get("id").asText();
+
+        // The kitchen sees every customer's subscriptions and can change them with the same rules.
+        String admin = login("admin@momcravings.in", "Admin@123");
+        mvc.perform(auth(get("/api/v1/subscriptions").param("status", "CANCELLED"), admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == '" + id + "')]").exists())
+                .andExpect(jsonPath("$[?(@.id == '" + monthly + "')]").doesNotExist());
+        mvc.perform(auth(post("/api/v1/subscriptions/" + id + "/resume"), admin)).andExpect(status().isConflict());
+        mvc.perform(auth(post("/api/v1/subscriptions/" + monthly + "/pause"), admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PAUSED"));
+        mvc.perform(auth(patch("/api/v1/subscriptions/" + monthly + "/payment"), admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentStatus\":\"COD_COLLECTED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentStatus").value("COD_COLLECTED"));
+        mvc.perform(auth(get("/api/v1/subscriptions/my/" + monthly), token))
+                .andExpect(jsonPath("$.status").value("PAUSED"))
+                .andExpect(jsonPath("$.paymentStatus").value("COD_COLLECTED"));
+        mvc.perform(auth(get("/api/v1/subscriptions/s-unknown"), admin)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void adminRunsOrdersRidersAndCustomers() throws Exception {
+        String admin = login("admin@momcravings.in", "Admin@123");
+        String token = registerAndLogin("Ops Tester", "ops@example.com", "9000000099", "Secret@123");
+        JsonNode me = body(mvc.perform(auth(post("/api/v1/users/me/addresses"), token).contentType(MediaType.APPLICATION_JSON).content("""
+                        {"label":"Home","line1":"C-7","city":"Noida","state":"Uttar Pradesh","pincode":"201301","isDefault":true}"""))
+                .andExpect(status().isOk()));
+        String userId = me.get("id").asText();
+        String addressId = me.at("/addresses/0/id").asText();
+
+        LocalDate date = LocalDate.now(ZoneId.of("Asia/Kolkata")).plusDays(1);
+        if (date.getDayOfWeek() == java.time.DayOfWeek.SUNDAY) {
+            date = date.plusDays(1);
+        }
+        JsonNode placed = body(mvc.perform(auth(post("/api/v1/orders"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(order("[{\"foodId\":\"f-dal-rice-box\",\"quantity\":3}]", "LUNCH-12:00", date,
+                                "\"fulfilmentType\":\"DELIVERY\",\"addressId\":\"" + addressId + "\"", "COD", "")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.paymentStatus").value("COD_PENDING")));
+        String id = placed.get("id").asText();
+        String number = placed.get("orderNumber").asText();
+        String base = "/api/v1/orders/" + id;
+
+        // Admin list: date range, filters and search.
+        mvc.perform(auth(get("/api/v1/orders").param("from", date.toString()).param("to", date.toString()), token))
+                .andExpect(status().isForbidden());
+        mvc.perform(auth(get("/api/v1/orders").param("from", date.toString()).param("to", date.minusDays(1).toString()), admin))
+                .andExpect(status().isBadRequest());
+        mvc.perform(auth(get("/api/v1/orders").param("from", date.toString()).param("to", date.toString())
+                        .param("search", number.toLowerCase(java.util.Locale.ROOT)), admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].customerName").value("Ops Tester"));
+        mvc.perform(auth(get("/api/v1/orders").param("from", date.toString()).param("to", date.toString())
+                        .param("search", number).param("status", "DELIVERED"), admin))
+                .andExpect(jsonPath("$", hasSize(0)));
+        mvc.perform(auth(get(base), admin)).andExpect(status().isOk()).andExpect(jsonPath("$.orderNumber").value(number));
+
+        // Status flow: forward only, along the delivery steps.
+        mvc.perform(auth(patch(base + "/status"), admin).contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"READY_FOR_PICKUP\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(containsString("out for delivery")));
+        mvc.perform(auth(patch(base + "/status"), admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CONFIRMED\",\"note\":\"Called the customer\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.history[1].note").value("Called the customer"));
+        mvc.perform(auth(patch(base + "/status"), admin).contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PENDING\"}"))
+                .andExpect(status().isConflict());
+
+        // Riders.
+        String rider = "{\"name\":\"Ravi Kumar\",\"mobile\":\"9811100001\",\"vehicle\":\"Scooter\",\"active\":true}";
+        mvc.perform(auth(post("/api/v1/admin/delivery-persons"), token).contentType(MediaType.APPLICATION_JSON).content(rider))
+                .andExpect(status().isForbidden());
+        String riderId = body(mvc.perform(auth(post("/api/v1/admin/delivery-persons"), admin).contentType(MediaType.APPLICATION_JSON).content(rider))
+                .andExpect(status().isCreated())).get("id").asText();
+        mvc.perform(auth(post("/api/v1/admin/delivery-persons"), admin).contentType(MediaType.APPLICATION_JSON).content(rider))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errors.mobile").exists());
+        mvc.perform(auth(post("/api/v1/admin/delivery-persons"), admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"X\",\"mobile\":\"12345\",\"active\":true}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(auth(patch(base + "/delivery-person"), admin).contentType(MediaType.APPLICATION_JSON).content("{\"deliveryPersonId\":\"dp-unknown\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(auth(patch(base + "/delivery-person"), admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deliveryPersonId\":\"" + riderId + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deliveryPersonId").value(riderId));
+        mvc.perform(auth(delete("/api/v1/admin/delivery-persons/" + riderId), admin)).andExpect(status().isConflict());
+
+        // Delivered: cash counts as collected; the order is then closed.
+        mvc.perform(auth(patch(base + "/status"), admin).contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"OUT_FOR_DELIVERY\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(auth(patch(base + "/status"), admin).contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"DELIVERED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentStatus").value("COD_COLLECTED"))
+                .andExpect(jsonPath("$.history", hasSize(4)));
+        mvc.perform(auth(patch(base + "/status"), admin).contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"CANCELLED\"}"))
+                .andExpect(status().isConflict());
+        mvc.perform(auth(patch(base + "/payment"), admin).contentType(MediaType.APPLICATION_JSON).content("{\"paymentStatus\":\"COD_PENDING\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentStatus").value("COD_PENDING"));
+        mvc.perform(auth(delete("/api/v1/admin/delivery-persons/" + riderId), admin)).andExpect(status().isNoContent());
+
+        // Customers: totals, then block and unblock.
+        mvc.perform(auth(get("/api/v1/admin/customers"), admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.user.email == 'admin@momcravings.in')]").doesNotExist())
+                .andExpect(jsonPath("$[?(@.user.id == '" + userId + "')].orders").value(org.hamcrest.Matchers.contains(1)))
+                .andExpect(jsonPath("$[?(@.user.id == '" + userId + "')].spent").value(org.hamcrest.Matchers.contains(placed.get("total").asInt())));
+        String block = "{\"status\":\"BLOCKED\"}";
+        mvc.perform(auth(patch("/api/v1/admin/customers/" + userId + "/status"), admin).contentType(MediaType.APPLICATION_JSON).content(block))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("BLOCKED"));
+        mvc.perform(auth(get("/api/v1/orders/my"), token)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"ops@example.com\",\"password\":\"Secret@123\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(auth(patch("/api/v1/admin/customers/" + userId + "/status"), admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ACTIVE\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(auth(get("/api/v1/orders/my"), token)).andExpect(status().isOk());
+        String adminId = body(mvc.perform(auth(get("/api/v1/auth/me"), admin))).get("id").asText();
+        mvc.perform(auth(patch("/api/v1/admin/customers/" + adminId + "/status"), admin).contentType(MediaType.APPLICATION_JSON).content(block))
+                .andExpect(status().isNotFound());
+
+        // Pickup points: a new one isn't offered until the settings list it.
+        String point = "{\"name\":\"Sector 18 Market\",\"address\":\"Atta Market, Sector 18\",\"timings\":\"Lunch 12:30 – 14:00\"}";
+        String pointId = body(mvc.perform(auth(post("/api/v1/admin/pickup-locations"), admin).contentType(MediaType.APPLICATION_JSON).content(point))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.mapUrl").doesNotExist())).get("id").asText();
+        mvc.perform(get("/api/v1/settings/pickup-locations")).andExpect(jsonPath("$[?(@.id == '" + pointId + "')]").doesNotExist());
+        mvc.perform(auth(get("/api/v1/admin/pickup-locations"), admin)).andExpect(jsonPath("$[?(@.id == '" + pointId + "')]").exists());
+        mvc.perform(auth(put("/api/v1/admin/pickup-locations/" + pointId), admin).contentType(MediaType.APPLICATION_JSON)
+                        .content(point.replace("}", ",\"mapUrl\":\"javascript:alert(1)\"}")))
+                .andExpect(status().isBadRequest());
+
+        JsonNode settings = body(mvc.perform(get("/api/v1/settings")));
+        ((com.fasterxml.jackson.databind.node.ArrayNode) settings.get("pickupLocationIds")).add(pointId);
+        mvc.perform(auth(put("/api/v1/settings"), admin).contentType(MediaType.APPLICATION_JSON).content(settings.toString()))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/settings/pickup-locations")).andExpect(jsonPath("$[?(@.id == '" + pointId + "')]").exists());
+        ((com.fasterxml.jackson.databind.node.ArrayNode) settings.get("pickupLocationIds")).add("pl-unknown");
+        mvc.perform(auth(put("/api/v1/settings"), admin).contentType(MediaType.APPLICATION_JSON).content(settings.toString()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.pickupLocationIds").exists());
+
+        // Deleting it also stops offering it.
+        mvc.perform(auth(delete("/api/v1/admin/pickup-locations/" + pointId), admin)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/v1/settings")).andExpect(jsonPath("$.pickupLocationIds", not(org.hamcrest.Matchers.hasItem(pointId))));
     }
 
     private static String subscribe(String planId, LocalDate start, String addressId, String payment) {

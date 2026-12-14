@@ -64,6 +64,8 @@ public class User {
     public void setFullName(String fullName) { this.fullName = fullName; }
     public void setMobile(String mobile) { this.mobile = mobile; }
     public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
+    /** A blocked account can't sign in, and its existing tokens are refused (AccountService.current). */
+    public void setStatus(Status status) { this.status = status; }
     /** Always replace the whole list so Hibernate detects the change to the jsonb column. */
     public void setAddresses(List<Address> addresses) { this.addresses = new ArrayList<>(addresses); }
 }

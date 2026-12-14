@@ -8,6 +8,7 @@ import java.util.List;
 
 import com.momcravings.api.common.ApiException;
 import com.momcravings.api.order.OrderDtos.PaymentMethod;
+import com.momcravings.api.order.OrderDtos.PaymentStatus;
 import com.momcravings.api.order.OrderingRules.MealPeriod;
 import com.momcravings.api.plan.SubscriptionPlan;
 import com.momcravings.api.plan.SubscriptionPlan.PlanMealType;
@@ -42,7 +43,7 @@ public class CustomerSubscription {
     public record Dto(String id, String subscriptionNumber, String customerId, String customerName, String planId,
                       String planName, PlanMealType mealType, LocalDate startDate, LocalDate endDate, int totalMeals,
                       int mealsConsumed, Status status, int amountPaid, PaymentMethod paymentMethod,
-                      Address deliveryAddress, LocalDate pausedOn, List<Meal> schedule, Instant createdAt) {}
+                      PaymentStatus paymentStatus, Address deliveryAddress, LocalDate pausedOn, List<Meal> schedule, Instant createdAt) {}
 
     @Id
     private String id;
@@ -62,6 +63,8 @@ public class CustomerSubscription {
     private int amountPaid;
     @Enumerated(EnumType.STRING)
     private PaymentMethod paymentMethod;
+    @Enumerated(EnumType.STRING)
+    private PaymentStatus paymentStatus = PaymentStatus.COD_PENDING;
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
     private Address deliveryAddress;
@@ -95,6 +98,11 @@ public class CustomerSubscription {
     }
 
     public String getId() { return id; }
+    public String getCustomerId() { return customerId; }
+
+    public void setPaymentStatus(PaymentStatus paymentStatus) {
+        this.paymentStatus = paymentStatus;
+    }
     public PlanMealType getMealType() { return mealType; }
     public Status getStatus() { return status; }
 
@@ -166,7 +174,7 @@ public class CustomerSubscription {
 
     public Dto toDto() {
         return new Dto(id, subscriptionNumber, customerId, customerName, planId, planName, mealType, startDate, endDate,
-                totalMeals, mealsConsumed, status, amountPaid, paymentMethod, deliveryAddress, pausedOn, schedule, createdAt);
+                totalMeals, mealsConsumed, status, amountPaid, paymentMethod, paymentStatus, deliveryAddress, pausedOn, schedule, createdAt);
     }
 
     /** Removes scheduled meals that are still before their cut-off. Returns whether any were removed. */

@@ -9,6 +9,7 @@ import com.momcravings.api.order.OrderDtos.FulfilmentType;
 import com.momcravings.api.order.OrderDtos.Item;
 import com.momcravings.api.order.OrderDtos.OrderDto;
 import com.momcravings.api.order.OrderDtos.PaymentMethod;
+import com.momcravings.api.order.OrderDtos.PaymentStatus;
 import com.momcravings.api.order.OrderDtos.Status;
 import com.momcravings.api.order.OrderDtos.StatusEvent;
 import com.momcravings.api.user.Address;
@@ -53,6 +54,8 @@ public class Order {
     private PaymentMethod paymentMethod;
     private String paymentId;
     @Enumerated(EnumType.STRING)
+    private PaymentStatus paymentStatus = PaymentStatus.COD_PENDING;
+    @Enumerated(EnumType.STRING)
     private Status status;
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")
@@ -94,21 +97,44 @@ public class Order {
         this.createdAt = now;
     }
 
+    public String getId() { return id; }
+    public String getCustomerId() { return customerId; }
     public Status getStatus() { return status; }
+    public FulfilmentType getFulfilmentType() { return fulfilmentType; }
     public LocalDate getScheduledDate() { return scheduledDate; }
     public OrderingRules.Slot getSlot() { return slot; }
+    public String getDeliveryPersonId() { return deliveryPersonId; }
 
     /** Customer cancellation; OrderService decides whether it is still allowed. */
     public void cancel(Instant now, String note) {
-        status = Status.CANCELLED;
+        moveTo(Status.CANCELLED, now, note);
+    }
+
+    /**
+     * Records a new status in the history; OrderService checks it against OrderFlow first. Cash on delivery
+     * counts as collected once the order is delivered.
+     */
+    public void moveTo(Status next, Instant now, String note) {
+        status = next;
         List<StatusEvent> events = new ArrayList<>(history);
-        events.add(new StatusEvent(Status.CANCELLED, now, note));
+        events.add(new StatusEvent(next, now, note));
         history = events;
+        if (next == Status.DELIVERED && paymentMethod == PaymentMethod.COD) {
+            paymentStatus = PaymentStatus.COD_COLLECTED;
+        }
+    }
+
+    public void assignDeliveryPerson(String deliveryPersonId) {
+        this.deliveryPersonId = deliveryPersonId;
+    }
+
+    public void setPaymentStatus(PaymentStatus paymentStatus) {
+        this.paymentStatus = paymentStatus;
     }
 
     public OrderDto toDto() {
         return new OrderDto(id, orderNumber, customerId, customerName, customerMobile, items, subtotal, discount,
                 couponCode, deliveryCharge, total, fulfilmentType, deliveryAddress, pickupLocationId, scheduledDate,
-                slot, paymentMethod, paymentId, status, history, deliveryPersonId, notes, createdAt);
+                slot, paymentMethod, paymentId, paymentStatus, status, history, deliveryPersonId, notes, createdAt);
     }
 }

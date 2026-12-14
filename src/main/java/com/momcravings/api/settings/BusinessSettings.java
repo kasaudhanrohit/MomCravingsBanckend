@@ -55,6 +55,8 @@ public class BusinessSettings {
     public int getMinimumOrderAmount() { return minimumOrderAmount; }
     public List<String> getWorkingDays() { return workingDays; }
     public List<String> getPickupLocationIds() { return pickupLocationIds; }
+    /** Always replace the whole list so Hibernate detects the change to the jsonb column. */
+    public void setPickupLocationIds(List<String> ids) { this.pickupLocationIds = new ArrayList<>(ids); }
 
     public SettingsDto toDto() {
         return new SettingsDto(businessName, tagline, logoUrl, contactNumber, whatsappNumber, email, address,
@@ -81,6 +83,6 @@ public class BusinessSettings {
         freeDeliveryAbove = d.freeDeliveryAbove();
         minimumOrderAmount = d.minimumOrderAmount();
         workingDays = new ArrayList<>(d.workingDays().stream().distinct().map(Enum::name).toList());
-        pickupLocationIds = new ArrayList<>(d.pickupLocationIds());
+        pickupLocationIds = new ArrayList<>(d.pickupLocationIds().stream().distinct().toList());
     }
 }

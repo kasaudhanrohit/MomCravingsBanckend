@@ -26,7 +26,7 @@ class OrderConfirmationEmailTest {
                 338, 50, "WELCOME50", type == FulfilmentType.DELIVERY ? 30 : 0, type == FulfilmentType.DELIVERY ? 318 : 288,
                 type, address, pickupId, LocalDate.of(2026, 12, 15),
                 new Slot("LUNCH-12:00", MealPeriod.LUNCH, "12:00 PM – 1:00 PM", "12:00", "13:00"),
-                PaymentMethod.COD, null, Status.PENDING, List.of(), null, notes, Instant.parse("2026-12-14T08:00:00Z"));
+                PaymentMethod.COD, null, OrderDtos.PaymentStatus.COD_PENDING, Status.PENDING, List.of(), null, notes, Instant.parse("2026-12-14T08:00:00Z"));
     }
 
     private static final Address HOME = new Address("a-1", "Home", "B-12 <b>", null, "Noida", "Uttar Pradesh", "201301", "Park", true);

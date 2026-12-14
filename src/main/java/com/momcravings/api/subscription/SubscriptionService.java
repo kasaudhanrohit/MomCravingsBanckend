@@ -11,6 +11,7 @@ import com.momcravings.api.auth.AccountService;
 import com.momcravings.api.common.ApiException;
 import com.momcravings.api.common.Ids;
 import com.momcravings.api.order.OrderDtos.PaymentMethod;
+import com.momcravings.api.order.OrderDtos.PaymentStatus;
 import com.momcravings.api.order.OrderingRules.MealPeriod;
 import com.momcravings.api.plan.PlanRepository;
 import com.momcravings.api.plan.SubscriptionPlan;
@@ -20,6 +21,7 @@ import com.momcravings.api.subscription.SubscriptionController.SubscribeRequest;
 import com.momcravings.api.subscription.SubscriptionRules.Meal;
 import com.momcravings.api.user.Address;
 import com.momcravings.api.user.User;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +33,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional
 public class SubscriptionService {
+
+    /** Most subscriptions the admin list returns. */
+    public static final int MAX_RESULTS = 1000;
 
     /** A change to one subscription, given the business settings and the current time. */
     @FunctionalInterface
@@ -113,6 +118,34 @@ public class SubscriptionService {
         sub.settle(s, now);
         change.apply(sub, s, now);
         return sub.toDto();
+    }
+
+    // ---- Admin --------------------------------------------------------------------------------
+
+    /** Every customer's subscriptions, newest first, optionally of one status (after settling). */
+    public List<CustomerSubscription.Dto> all(CustomerSubscription.Status status) {
+        BusinessSettings s = settings();
+        LocalDateTime now = LocalDateTime.now(clock);
+        List<CustomerSubscription> list = subscriptions.findAllByOrderByCreatedAtDesc(PageRequest.of(0, MAX_RESULTS));
+        list.forEach(sub -> sub.settle(s, now));
+        return list.stream()
+                .filter(sub -> status == null || sub.getStatus() == status)
+                .map(CustomerSubscription::toDto)
+                .toList();
+    }
+
+    /** Any customer's subscription: settles it, applies the change (same rules as for the customer) and returns it. */
+    public CustomerSubscription.Dto changeAny(String id, Change change) {
+        CustomerSubscription sub = subscriptions.findById(id).orElseThrow(() -> ApiException.notFound("Subscription"));
+        BusinessSettings s = settings();
+        LocalDateTime now = LocalDateTime.now(clock);
+        sub.settle(s, now);
+        change.apply(sub, s, now);
+        return sub.toDto();
+    }
+
+    public CustomerSubscription.Dto setPaymentStatus(String id, PaymentStatus paymentStatus) {
+        return changeAny(id, (sub, s, now) -> sub.setPaymentStatus(paymentStatus));
     }
 
     private List<CustomerSubscription> settled(String userId, BusinessSettings s, LocalDateTime now) {

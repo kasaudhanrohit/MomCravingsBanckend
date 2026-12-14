@@ -70,7 +70,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, API + "/coupons/validate", API + "/contact-messages").permitAll()
                 .requestMatchers(API + "/auth/**", API + "/users/me", API + "/users/me/**").authenticated()
                 // Customers place, read and change their own orders and subscriptions; the customer always
-                // comes from the token. Other /orders and /subscriptions paths are for admins (Phase 5).
+                // comes from the token. Every other /orders, /subscriptions and /admin path is for admins.
                 .requestMatchers(HttpMethod.POST, API + "/orders", API + "/subscriptions").authenticated()
                 .requestMatchers(API + "/orders/my", API + "/orders/my/**",
                         API + "/subscriptions/my", API + "/subscriptions/my/**").authenticated()

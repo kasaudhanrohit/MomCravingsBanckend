@@ -24,6 +24,9 @@ public final class OrderDtos {
 
     public enum PaymentMethod { ONLINE, COD }
 
+    /** Cash / UPI paid to the rider or at pickup (frontend PaymentStatus, the values in use so far). */
+    public enum PaymentStatus { COD_PENDING, COD_COLLECTED }
+
     /** Maximum quantity of one dish, same as the cart's MAX_QTY_PER_ITEM. */
     public static final int MAX_QTY = 20;
 
@@ -65,6 +68,7 @@ public final class OrderDtos {
             OrderingRules.Slot slot,
             PaymentMethod paymentMethod,
             String paymentId,
+            PaymentStatus paymentStatus,
             Status status,
             List<StatusEvent> history,
             String deliveryPersonId,
