@@ -17,6 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.io.IOException;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -797,6 +798,33 @@ class ApiIntegrationTest {
                 .andExpect(status().isBadRequest());
 
         mvc.perform(auth(delete("/api/v1/menus/id/" + id), admin)).andExpect(status().isNoContent());
+
+        // Clearing past menus: only days before the chosen date (today at the latest) are removed.
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Kolkata"));
+        for (LocalDate d : List.of(today.minusDays(40), today.minusDays(10), today, today.plusDays(5))) {
+            mvc.perform(auth(post("/api/v1/menus"), admin).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"date\":\"" + d + "\",\"lunch\":" + slot + ",\"dinner\":" + slot + "}"))
+                    .andExpect(status().isCreated());
+        }
+        mvc.perform(get("/api/v1/admin/menus/past")).andExpect(status().isUnauthorized());
+        mvc.perform(auth(get("/api/v1/admin/menus/past"), admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(org.hamcrest.Matchers.greaterThanOrEqualTo(2)))
+                .andExpect(jsonPath("$.oldest").value(today.minusDays(40).toString()));
+        mvc.perform(auth(delete("/api/v1/admin/menus/past").param("before", today.plusDays(1).toString()), admin))
+                .andExpect(status().isBadRequest());
+        mvc.perform(auth(delete("/api/v1/admin/menus/past").param("before", today.minusDays(20).toString()), admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deleted").value(org.hamcrest.Matchers.greaterThanOrEqualTo(1)));
+        mvc.perform(get("/api/v1/menus/" + today.minusDays(40))).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/menus/" + today.minusDays(10))).andExpect(status().isOk());
+        mvc.perform(auth(delete("/api/v1/admin/menus/past"), admin)).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/menus/" + today.minusDays(10))).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/menus/" + today)).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/menus/" + today.plusDays(5))).andExpect(status().isOk());
+        mvc.perform(auth(get("/api/v1/admin/menus/past"), admin))
+                .andExpect(jsonPath("$.count").value(0))
+                .andExpect(jsonPath("$.oldest").doesNotExist());
     }
 
     @Test

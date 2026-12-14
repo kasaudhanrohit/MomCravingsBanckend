@@ -110,6 +110,7 @@ Base path `/api/v1`. Errors are ProblemDetail JSON: `{status, title, detail, err
 | `GET /admin/customers`, `PATCH /admin/customers/{id}/status` | admin |
 | `GET /admin/delivery-persons`, `POST`, `PUT /{id}`, `DELETE /{id}` | admin |
 | `GET /admin/pickup-locations`, `POST`, `PUT /{id}`, `DELETE /{id}` | admin |
+| `GET /admin/menus/past`, `DELETE /admin/menus/past[?before=YYYY-MM-DD]` | admin |
 | `GET /categories` · `POST`, `PUT /{id}`, `DELETE /{id}` | public · admin |
 | `GET /foods` (`search, categoryId, mealType, dietType, minPrice, maxPrice, availableOnly, sort`, or `ids=a&ids=b`), `GET /foods/slug/{slug}` | public |
 | `POST /foods`, `PUT /foods/{id}`, `PATCH /foods/{id}/availability`, `DELETE /foods/{id}` | admin |
@@ -152,6 +153,8 @@ Every path under `/orders`, `/subscriptions` and `/admin` other than the custome
 - **Pickup points.** `/admin/pickup-locations` lists all of them; customers see only those in the settings' `pickupLocationIds`, which must all exist (400 otherwise). A point used by orders can't be deleted (409); deleting an unused one also removes it from the settings.
 - **Customers.** `GET /admin/customers` returns `{user, orders, spent, lastOrderAt?, liveSubscriptions}` per customer (admins aren't listed; `spent` leaves out cancelled orders). `PATCH /admin/customers/{id}/status` with `{status: "BLOCKED" | "ACTIVE"}`; a blocked customer can't sign in and their current token is refused.
 - **Subscriptions.** `GET /subscriptions` lists every customer's subscriptions (settled, newest first, up to 1000). Pause, resume and cancel follow the same rules as for the customer.
+
+- **Past menus.** All daily menus live in one `daily_menus` table, one row per date (no table is created per day). Orders keep their own copy of dishes and prices, so a past day's menu is no longer used. `GET /admin/menus/past` returns `{count, oldest?}` for days before today; `DELETE /admin/menus/past?before=` deletes menus dated before that day (default today; a later date is 400), and returns `{deleted}`. Today's and upcoming menus are never touched.
 
 Migration `V6__admin_operations.sql` adds the payment columns, the riders table and indexes.
 

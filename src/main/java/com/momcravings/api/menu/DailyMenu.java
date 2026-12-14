@@ -53,6 +53,8 @@ public class DailyMenu {
 
     public String getId() { return id; }
 
+    public LocalDate getDate() { return date; }
+
     public void apply(Dto d) {
         this.date = d.date();
         this.lunch = d.lunch();
