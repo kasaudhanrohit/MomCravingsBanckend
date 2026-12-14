@@ -23,7 +23,7 @@ services:
         sync: false
       - key: SEED_DEMO_CUSTOMERS
         value: "false"
-      # Registration codes are emailed through the MomCravings mailer (Node.js on Vercel, mom-craving-nodejs repository),
+      # Emails (registration codes, order confirmations) go through the MomCravings mailer (Node.js on Vercel, mom-craving-nodejs repository),
       # called over HTTPS because Render's free tier blocks SMTP ports. The mailer holds the Gmail App Password.
       - key: MAIL_RELAY_URL
         value: https://mom-craving-nodejs.vercel.app/send

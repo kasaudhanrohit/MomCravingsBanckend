@@ -59,15 +59,33 @@ public final class OrderingRules {
         if (date.isBefore(today) || !date.isBefore(today.plusDays(DAYS_AHEAD))) {
             return "Orders can be scheduled from today up to " + (DAYS_AHEAD - 1) + " days ahead.";
         }
-        String weekday = date.getDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.ENGLISH).toUpperCase(Locale.ROOT);
-        if (!s.getWorkingDays().contains(weekday)) {
+        if (!isWorkingDay(s, date)) {
             return "Our kitchen is closed on " + date.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.ENGLISH) + "s.";
         }
-        String cutoff = period == MealPeriod.LUNCH ? s.getLunchCutoff() : s.getDinnerCutoff();
-        if (!now.isBefore(date.atTime(LocalTime.parse(cutoff)))) {
+        String cutoff = cutoff(s, period);
+        if (!now.isBefore(cutoffAt(s, date, period))) {
             return "Orders for " + period.name().toLowerCase(Locale.ROOT) + " on " + date + " closed at " + formatTime(cutoff) + ".";
         }
         return null;
+    }
+
+    public static boolean isWorkingDay(BusinessSettings s, LocalDate date) {
+        String weekday = date.getDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.ENGLISH).toUpperCase(Locale.ROOT);
+        return s.getWorkingDays().contains(weekday);
+    }
+
+    public static String cutoff(BusinessSettings s, MealPeriod period) {
+        return period == MealPeriod.LUNCH ? s.getLunchCutoff() : s.getDinnerCutoff();
+    }
+
+    /** When the meal on that date stops taking orders and changes: the kitchen starts cooking. */
+    public static LocalDateTime cutoffAt(BusinessSettings s, LocalDate date, MealPeriod period) {
+        return date.atTime(LocalTime.parse(cutoff(s, period)));
+    }
+
+    /** When the meal window on that date ends (lunchTo / dinnerTo). */
+    public static LocalDateTime windowEndAt(BusinessSettings s, LocalDate date, MealPeriod period) {
+        return date.atTime(LocalTime.parse(period == MealPeriod.LUNCH ? s.getLunchTo() : s.getDinnerTo()));
     }
 
     private static int minutes(String hhmm) {
@@ -80,7 +98,7 @@ public final class OrderingRules {
     }
 
     /** "13:30" -> "1:30 PM", like the frontend's formatTime(). */
-    static String formatTime(String hhmm) {
+    public static String formatTime(String hhmm) {
         LocalTime t = LocalTime.parse(hhmm);
         int hour = t.getHour() % 12 == 0 ? 12 : t.getHour() % 12;
         return hour + ":" + String.format(Locale.ROOT, "%02d", t.getMinute()) + (t.getHour() >= 12 ? " PM" : " AM");

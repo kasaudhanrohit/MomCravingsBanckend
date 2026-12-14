@@ -26,11 +26,13 @@ import com.momcravings.api.order.OrderDtos.ItemRequest;
 import com.momcravings.api.order.OrderDtos.OrderDto;
 import com.momcravings.api.order.OrderDtos.PaymentMethod;
 import com.momcravings.api.order.OrderDtos.PlaceOrderRequest;
+import com.momcravings.api.order.OrderDtos.Status;
 import com.momcravings.api.settings.BusinessSettings;
 import com.momcravings.api.settings.PickupLocationRepository;
 import com.momcravings.api.settings.SettingsRepository;
 import com.momcravings.api.user.Address;
 import com.momcravings.api.user.User;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -51,9 +53,11 @@ public class OrderService {
     private final SettingsRepository settings;
     private final PickupLocationRepository pickupLocations;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
 
     public OrderService(OrderRepository orders, AccountService accounts, CatalogService catalog, CouponRepository coupons,
-                        SettingsRepository settings, PickupLocationRepository pickupLocations, Clock clock) {
+                        SettingsRepository settings, PickupLocationRepository pickupLocations, Clock clock,
+                        ApplicationEventPublisher events) {
         this.orders = orders;
         this.accounts = accounts;
         this.catalog = catalog;
@@ -61,6 +65,7 @@ public class OrderService {
         this.settings = settings;
         this.pickupLocations = pickupLocations;
         this.clock = clock;
+        this.events = events;
     }
 
     public OrderDto place(String userId, PlaceOrderRequest request) {
@@ -114,7 +119,10 @@ public class OrderService {
         Order.Draft draft = new Order.Draft(user.getId(), user.getFullName(), user.getMobile(), items, subtotal, discount,
                 couponCode, deliveryCharge, request.fulfilmentType(), address, pickupLocationId, request.scheduledDate(),
                 slot, request.paymentMethod(), notes);
-        return orders.save(new Order(Ids.newId("o-"), newOrderNumber(), draft, clock.instant())).toDto();
+        OrderDto placed = orders.save(new Order(Ids.newId("o-"), newOrderNumber(), draft, clock.instant())).toDto();
+        // The confirmation email goes out after commit, off this thread (OrderNotifier).
+        events.publishEvent(new OrderPlacedEvent(placed, user.getEmail()));
+        return placed;
     }
 
     /** The signed-in customer's latest orders, newest first. */
@@ -122,6 +130,37 @@ public class OrderService {
     public List<OrderDto> mine(String userId) {
         accounts.current(userId);
         return orders.findByCustomerIdOrderByCreatedAtDesc(userId, PageRequest.of(0, 100)).stream().map(Order::toDto).toList();
+    }
+
+    /** One of the signed-in customer's orders; someone else's order is reported as not found. */
+    @Transactional(readOnly = true)
+    public OrderDto mine(String userId, String orderId) {
+        accounts.current(userId);
+        return own(userId, orderId).toDto();
+    }
+
+    /**
+     * The customer may cancel while the kitchen hasn't started: the order is still PENDING or CONFIRMED and
+     * the meal's cut-off time hasn't passed. Same rule as the frontend's canCancelOrder().
+     */
+    public OrderDto cancel(String userId, String orderId) {
+        accounts.current(userId);
+        Order order = own(userId, orderId);
+        if (order.getStatus() != Status.PENDING && order.getStatus() != Status.CONFIRMED) {
+            throw ApiException.conflict("Order can't be cancelled",
+                    "This order is already " + order.getStatus().name().toLowerCase(java.util.Locale.ROOT).replace('_', ' ') + ".", null, null);
+        }
+        BusinessSettings s = settings.findById(BusinessSettings.ID).orElseThrow(() -> ApiException.notFound("Business settings"));
+        if (!LocalDateTime.now(clock).isBefore(OrderingRules.cutoffAt(s, order.getScheduledDate(), order.getSlot().period()))) {
+            throw ApiException.conflict("Order can't be cancelled",
+                    "The kitchen has started preparing this meal. Please call us if you need to change it.", null, null);
+        }
+        order.cancel(clock.instant(), "Cancelled by customer");
+        return order.toDto();
+    }
+
+    private Order own(String userId, String orderId) {
+        return orders.findByIdAndCustomerId(orderId, userId).orElseThrow(() -> ApiException.notFound("Order"));
     }
 
     /** Same rule as the frontend's deliveryChargeFor(). */

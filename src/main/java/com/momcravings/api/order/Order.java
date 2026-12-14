@@ -94,6 +94,18 @@ public class Order {
         this.createdAt = now;
     }
 
+    public Status getStatus() { return status; }
+    public LocalDate getScheduledDate() { return scheduledDate; }
+    public OrderingRules.Slot getSlot() { return slot; }
+
+    /** Customer cancellation; OrderService decides whether it is still allowed. */
+    public void cancel(Instant now, String note) {
+        status = Status.CANCELLED;
+        List<StatusEvent> events = new ArrayList<>(history);
+        events.add(new StatusEvent(Status.CANCELLED, now, note));
+        history = events;
+    }
+
     public OrderDto toDto() {
         return new OrderDto(id, orderNumber, customerId, customerName, customerMobile, items, subtotal, discount,
                 couponCode, deliveryCharge, total, fulfilmentType, deliveryAddress, pickupLocationId, scheduledDate,

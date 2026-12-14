@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -35,5 +36,15 @@ public class OrderController {
     @GetMapping("/my")
     public List<OrderDto> mine(@AuthenticationPrincipal Jwt jwt) {
         return orders.mine(jwt.getSubject());
+    }
+
+    @GetMapping("/my/{id}")
+    public OrderDto one(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
+        return orders.mine(jwt.getSubject(), id);
+    }
+
+    @PostMapping("/my/{id}/cancel")
+    public OrderDto cancel(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
+        return orders.cancel(jwt.getSubject(), id);
     }
 }

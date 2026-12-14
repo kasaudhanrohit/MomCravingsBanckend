@@ -69,9 +69,11 @@ public class SecurityConfig {
                         API + "/subscription-plans").permitAll()
                 .requestMatchers(HttpMethod.POST, API + "/coupons/validate", API + "/contact-messages").permitAll()
                 .requestMatchers(API + "/auth/**", API + "/users/me", API + "/users/me/**").authenticated()
-                // Customers place and read their own orders; the customer always comes from the token.
-                .requestMatchers(HttpMethod.POST, API + "/orders").authenticated()
-                .requestMatchers(HttpMethod.GET, API + "/orders/my").authenticated()
+                // Customers place, read and change their own orders and subscriptions; the customer always
+                // comes from the token. Other /orders and /subscriptions paths are for admins (Phase 5).
+                .requestMatchers(HttpMethod.POST, API + "/orders", API + "/subscriptions").authenticated()
+                .requestMatchers(API + "/orders/my", API + "/orders/my/**",
+                        API + "/subscriptions/my", API + "/subscriptions/my/**").authenticated()
                 .anyRequest().hasRole("ADMIN"))
             .oauth2ResourceServer(o -> o
                 .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))

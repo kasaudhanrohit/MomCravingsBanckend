@@ -72,10 +72,14 @@ class ApiIntegrationTest {
     /** Stands in for SMTP: the tests read the emailed code from it. */
     @MockitoBean
     EmailOtpSender mail;
+    /** Stands in for the mailer used by order confirmations. */
+    @MockitoBean
+    com.momcravings.api.mail.Mailer mailer;
 
     @BeforeEach
     void mailChannel() {
         org.mockito.Mockito.when(mail.channel()).thenReturn(OtpVerification.Channel.EMAIL);
+        org.mockito.Mockito.when(mailer.configured()).thenReturn(true);
     }
 
     // ---- Public catalogue -------------------------------------------------------------------
@@ -313,6 +317,12 @@ class ApiIntegrationTest {
                 .andExpect(jsonPath("$.status").value("PENDING"))
                 .andExpect(jsonPath("$.history[0].status").value("PENDING"))
                 .andExpect(jsonPath("$.history[0].at").isString());
+        // The customer is emailed after the order is saved (asynchronously).
+        org.mockito.Mockito.verify(mailer, org.mockito.Mockito.timeout(5000)).send(
+                org.mockito.ArgumentMatchers.eq("orders@example.com"),
+                org.mockito.ArgumentMatchers.startsWith("Order MC-"),
+                org.mockito.ArgumentMatchers.contains("Total: ₹237"),
+                org.mockito.ArgumentMatchers.contains("Track your order"));
 
         // Pickup: no delivery charge.
         mvc.perform(auth(post("/api/v1/orders"), token).contentType(MediaType.APPLICATION_JSON)
@@ -366,8 +376,150 @@ class ApiIntegrationTest {
                 .andExpect(jsonPath("$", hasSize(2)))
                 .andExpect(jsonPath("$[0].fulfilmentType").value("PICKUP"));
         // Another customer sees only their own orders.
-        mvc.perform(auth(get("/api/v1/orders/my"), login("rahul@example.com", "Customer@123")))
+        String rahul = login("rahul@example.com", "Customer@123");
+        mvc.perform(auth(get("/api/v1/orders/my"), rahul))
                 .andExpect(jsonPath("$", hasSize(0)));
+
+        // Order details and cancellation (Phase 4).
+        String orderId = body(mvc.perform(auth(get("/api/v1/orders/my"), token))).at("/0/id").asText();
+        mvc.perform(auth(get("/api/v1/orders/my/" + orderId), token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(orderId))
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        mvc.perform(auth(get("/api/v1/orders/my/" + orderId), rahul)).andExpect(status().isNotFound());
+        mvc.perform(auth(post("/api/v1/orders/my/" + orderId + "/cancel"), rahul)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/orders/my/" + orderId)).andExpect(status().isUnauthorized());
+        // Tomorrow's (or later) meal: still before its cut-off.
+        mvc.perform(auth(post("/api/v1/orders/my/" + orderId + "/cancel"), token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.history", hasSize(2)))
+                .andExpect(jsonPath("$.history[1].status").value("CANCELLED"))
+                .andExpect(jsonPath("$.history[1].note").value("Cancelled by customer"));
+        mvc.perform(auth(post("/api/v1/orders/my/" + orderId + "/cancel"), token))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("This order is already cancelled."));
+        // Customers can't reach the admin order list.
+        mvc.perform(auth(get("/api/v1/orders"), token)).andExpect(status().isForbidden());
+    }
+
+    // ---- Subscriptions (Phase 4) -------------------------------------------------------------
+
+    @Test
+    void customerManagesSubscriptions() throws Exception {
+        String token = registerAndLogin("Tiffin Tester", "tiffin@example.com", "9000000088", "Secret@123");
+        String addressId = body(mvc.perform(auth(post("/api/v1/users/me/addresses"), token).contentType(MediaType.APPLICATION_JSON).content("""
+                        {"label":"Office","line1":"Tower B","city":"Noida","state":"Uttar Pradesh","pincode":"201309","isDefault":true}"""))
+                .andExpect(status().isOk())).at("/addresses/0/id").asText();
+
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Kolkata"));
+        LocalDate start = today.plusDays(1);
+        if (start.getDayOfWeek() == java.time.DayOfWeek.SUNDAY) {
+            start = start.plusDays(1);
+        }
+        LocalDate sunday = today.with(java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.SUNDAY));
+        String weeklyLunch = subscribe("p-weekly-lunch", start, addressId, "COD");
+
+        mvc.perform(post("/api/v1/subscriptions").contentType(MediaType.APPLICATION_JSON).content(weeklyLunch))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(auth(post("/api/v1/subscriptions"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(subscribe("p-weekly-lunch", start, addressId, "ONLINE")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.paymentMethod").exists());
+        mvc.perform(auth(post("/api/v1/subscriptions"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(subscribe("p-weekly-lunch", sunday, addressId, "COD")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.startDate").exists());
+        mvc.perform(auth(post("/api/v1/subscriptions"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(subscribe("p-weekly-lunch", start, "a-not-mine", "COD")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.addressId").exists());
+        mvc.perform(auth(post("/api/v1/subscriptions"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(subscribe("p-unknown", start, addressId, "COD")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.planId").exists());
+
+        JsonNode sub = body(mvc.perform(auth(post("/api/v1/subscriptions"), token).contentType(MediaType.APPLICATION_JSON).content(weeklyLunch))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.subscriptionNumber").value(org.hamcrest.Matchers.startsWith("SUB-")))
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.planName").value("Weekly Lunch Plan"))
+                .andExpect(jsonPath("$.amountPaid").value(549))
+                .andExpect(jsonPath("$.paymentMethod").value("COD"))
+                .andExpect(jsonPath("$.startDate").value(start.toString()))
+                .andExpect(jsonPath("$.deliveryAddress.id").value(addressId))
+                .andExpect(jsonPath("$.mealsConsumed").value(0))
+                .andExpect(jsonPath("$.schedule", hasSize(6)))
+                .andExpect(jsonPath("$.schedule[0].date").value(start.toString()))
+                .andExpect(jsonPath("$.schedule[0].period").value("LUNCH"))
+                .andExpect(jsonPath("$.schedule[0].status").value("SCHEDULED")));
+        String id = sub.get("id").asText();
+        String base = "/api/v1/subscriptions/my/" + id;
+        org.assertj.core.api.Assertions.assertThat(sub.findValuesAsText("date")).doesNotContain(sunday.toString());
+
+        // Lunch overlaps the new plan; dinner doesn't.
+        mvc.perform(auth(post("/api/v1/subscriptions"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(subscribe("p-monthly-both", start, addressId, "COD")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(containsString("already have a lunch or dinner subscription")));
+        mvc.perform(auth(post("/api/v1/subscriptions"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(subscribe("p-weekly-dinner", start, addressId, "COD")))
+                .andExpect(status().isCreated());
+        mvc.perform(auth(get("/api/v1/subscriptions/my"), token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].planName").value("Weekly Dinner Plan"));
+
+        // Skipping a meal adds one at the end.
+        String lastDate = sub.at("/schedule/5/date").asText();
+        mvc.perform(auth(post(base + "/skip"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"date\":\"" + start + "\",\"period\":\"LUNCH\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.schedule", hasSize(7)))
+                .andExpect(jsonPath("$.schedule[0].status").value("SKIPPED"))
+                .andExpect(jsonPath("$.endDate").value(not(lastDate)));
+        mvc.perform(auth(post(base + "/skip"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"date\":\"" + start + "\",\"period\":\"LUNCH\"}"))
+                .andExpect(status().isNotFound());
+
+        // Pause drops the upcoming meals; resume schedules the six owed meals again.
+        mvc.perform(auth(post(base + "/resume"), token)).andExpect(status().isConflict());
+        mvc.perform(auth(post(base + "/pause"), token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PAUSED"))
+                .andExpect(jsonPath("$.pausedOn").value(today.toString()))
+                .andExpect(jsonPath("$.schedule", hasSize(1)));
+        mvc.perform(auth(post(base + "/skip"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"date\":\"" + start + "\",\"period\":\"LUNCH\"}"))
+                .andExpect(status().isConflict());
+        mvc.perform(auth(post(base + "/resume"), token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.pausedOn").doesNotExist())
+                .andExpect(jsonPath("$.schedule", hasSize(7)));
+
+        // Other customers can't see or change it.
+        String rahul = login("rahul@example.com", "Customer@123");
+        mvc.perform(auth(get(base), rahul)).andExpect(status().isNotFound());
+        mvc.perform(auth(post(base + "/cancel"), rahul)).andExpect(status().isNotFound());
+        mvc.perform(auth(get("/api/v1/subscriptions"), token)).andExpect(status().isForbidden());
+
+        mvc.perform(auth(post(base + "/cancel"), token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.schedule", hasSize(1)));
+        mvc.perform(auth(post(base + "/cancel"), token)).andExpect(status().isConflict());
+        mvc.perform(auth(get(base), token)).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
+        // The lunch slot is free again.
+        mvc.perform(auth(post("/api/v1/subscriptions"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(subscribe("p-monthly-lunch", start, addressId, "COD")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.schedule", hasSize(26)));
+    }
+
+    private static String subscribe(String planId, LocalDate start, String addressId, String payment) {
+        return "{\"planId\":\"" + planId + "\",\"startDate\":\"" + start + "\",\"addressId\":\"" + addressId
+                + "\",\"paymentMethod\":\"" + payment + "\"}";
     }
 
     private static String order(String items, String slotId, LocalDate date, String fulfilment, String payment, String extra) {

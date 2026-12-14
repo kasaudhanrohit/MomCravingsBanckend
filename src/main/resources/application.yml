@@ -61,6 +61,8 @@ management:
         enabled: true
 
 app:
+  # Public website address, used for links in emails (e.g. "Track your order").
+  site-url: ${SITE_URL:https://mom-cravings-project.vercel.app/}
   # Business timezone: decides "today" for coupon expiry and offers.
   zone: Asia/Kolkata
   jwt:
@@ -79,7 +81,7 @@ app:
     # Creates the demo customers from the frontend README (priya@example.com, rahul@example.com).
     demo-customers: ${SEED_DEMO_CUSTOMERS:false}
   mail:
-    # SMTP server for registration codes, e.g. smtp.gmail.com (port 587, STARTTLS).
+    # Email (registration codes, order confirmations). SMTP server, e.g. smtp.gmail.com (port 587, STARTTLS).
     host: ${MAIL_HOST:}
     port: ${MAIL_PORT:587}
     username: ${MAIL_USERNAME:}
