@@ -659,6 +659,21 @@ class ApiIntegrationTest {
                 org.mockito.ArgumentMatchers.eq("Order " + second.get("orderNumber").asText() + " cancelled – MomCravings"),
                 org.mockito.ArgumentMatchers.contains("Reason: Kitchen closed for a family emergency"),
                 org.mockito.ArgumentMatchers.contains("Nothing to pay"));
+
+        // A collected pickup order gets no "delivered" email.
+        JsonNode pickup = body(mvc.perform(auth(post("/api/v1/orders"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(order("[{\"foodId\":\"f-dal-rice-box\",\"quantity\":3}]", "LUNCH-12:00", date,
+                                "\"fulfilmentType\":\"PICKUP\",\"pickupLocationId\":\"pl-sector-62\"", "COD", "")))
+                .andExpect(status().isCreated()));
+        mvc.perform(auth(patch("/api/v1/orders/" + pickup.get("id").asText() + "/status"), admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"DELIVERED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DELIVERED"));
+        org.mockito.Mockito.verify(mailer, org.mockito.Mockito.after(1500).never()).send(
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.startsWith("Order " + pickup.get("orderNumber").asText() + " delivered"),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString());
         mvc.perform(auth(get("/api/v1/orders/my"), token)).andExpect(status().isOk());
         String adminId = body(mvc.perform(auth(get("/api/v1/auth/me"), admin))).get("id").asText();
         mvc.perform(auth(patch("/api/v1/admin/customers/" + adminId + "/status"), admin).contentType(MediaType.APPLICATION_JSON).content(block))

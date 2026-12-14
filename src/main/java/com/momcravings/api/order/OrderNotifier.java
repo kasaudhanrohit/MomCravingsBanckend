@@ -19,7 +19,8 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
- * Emails the customer when an order is placed, and when the kitchen marks it Delivered or Cancelled. Runs after the order is committed and on a separate thread,
+ * Emails the customer when an order is placed, when the kitchen marks a delivery order Delivered, and when it
+ * cancels an order. Runs after the order is committed and on a separate thread,
  * so a slow or failing mailer never delays or fails the order; failures are only logged.
  */
 @Component

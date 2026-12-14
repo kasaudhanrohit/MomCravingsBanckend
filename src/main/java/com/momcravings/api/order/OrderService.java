@@ -209,8 +209,10 @@ public class OrderService {
         String text = note == null || note.isBlank() ? (next == Status.CANCELLED ? "Cancelled by the kitchen" : null) : note.trim();
         order.moveTo(next, clock.instant(), text);
         OrderDto updated = order.toDto();
-        // Tell the customer when their meal is delivered or the kitchen cancels it (sent after commit).
-        if (next == Status.DELIVERED || next == Status.CANCELLED) {
+        // Tell the customer when their meal is delivered to them or the kitchen cancels it (sent after commit).
+        // A collected pickup order gets no email: the customer was there.
+        boolean delivered = next == Status.DELIVERED && order.getFulfilmentType() == FulfilmentType.DELIVERY;
+        if (delivered || next == Status.CANCELLED) {
             String customerNote = note == null || note.isBlank() ? null : note.trim();
             events.publishEvent(new OrderStatusEmailEvent(updated,
                     next == Status.DELIVERED ? OrderConfirmationEmail.Kind.DELIVERED : OrderConfirmationEmail.Kind.CANCELLED,

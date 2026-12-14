@@ -14,7 +14,7 @@ import com.momcravings.api.user.Address;
 import org.springframework.web.util.HtmlUtils;
 
 /**
- * The order emails (placed, delivered, cancelled): subject, plain text and HTML with the same content, each
+ * The order emails (placed, delivered – delivery orders only, cancelled): subject, plain text and HTML with the same content, each
  * with the full order summary. Everything the customer or admin typed (name, address, notes) and every
  * catalogue value is HTML-escaped.
  *
@@ -44,7 +44,7 @@ public record OrderConfirmationEmail(OrderDto order, SettingsDto settings, Picku
     public String subject() {
         String what = switch (kind) {
             case PLACED -> "placed";
-            case DELIVERED -> delivery() ? "delivered" : "picked up";
+            case DELIVERED -> "delivered";
             case CANCELLED -> "cancelled";
         };
         return "Order " + order.orderNumber() + " " + what + " – MomCravings";

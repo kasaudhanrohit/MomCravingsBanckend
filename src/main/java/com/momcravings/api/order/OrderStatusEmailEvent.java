@@ -3,7 +3,7 @@ package com.momcravings.api.order;
 import com.momcravings.api.order.OrderDtos.OrderDto;
 
 /**
- * Published when the kitchen marks an order Delivered or Cancelled; OrderNotifier emails the customer once the
+ * Published when the kitchen marks a delivery order Delivered, or any order Cancelled; OrderNotifier emails the customer once the
  * transaction commits.
  *
  * @param kind DELIVERED or CANCELLED
