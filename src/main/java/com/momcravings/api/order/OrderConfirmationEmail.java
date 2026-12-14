@@ -14,24 +14,76 @@ import com.momcravings.api.user.Address;
 import org.springframework.web.util.HtmlUtils;
 
 /**
- * The "order placed" email: subject, plain text and HTML with the same content. Everything the customer
- * typed (name, address, notes) and every catalogue value is HTML-escaped.
+ * The order emails (placed, delivered, cancelled): subject, plain text and HTML with the same content, each
+ * with the full order summary. Everything the customer or admin typed (name, address, notes) and every
+ * catalogue value is HTML-escaped.
  *
- * @param pickup  the pickup point for PICKUP orders, null otherwise or if it no longer exists
+ * @param pickup   the pickup point for PICKUP orders, null otherwise or if it no longer exists
  * @param orderUrl link to the order on the website
+ * @param kind     which email this is
+ * @param note     the kitchen's note for a delivered or cancelled order (shown as the reason), or null
  */
-public record OrderConfirmationEmail(OrderDto order, SettingsDto settings, PickupLocation.Dto pickup, String orderUrl) {
+public record OrderConfirmationEmail(OrderDto order, SettingsDto settings, PickupLocation.Dto pickup, String orderUrl,
+                                     Kind kind, String note) {
+
+    /** Which order email to write. */
+    public enum Kind { PLACED, DELIVERED, CANCELLED }
 
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", Locale.ENGLISH);
 
+    /** The "order placed" email. */
+    public OrderConfirmationEmail(OrderDto order, SettingsDto settings, PickupLocation.Dto pickup, String orderUrl) {
+        this(order, settings, pickup, orderUrl, Kind.PLACED, null);
+    }
+
+    public OrderConfirmationEmail {
+        kind = kind == null ? Kind.PLACED : kind;
+        note = note == null || note.isBlank() ? null : note.trim();
+    }
+
     public String subject() {
-        return "Order " + order.orderNumber() + " placed – MomCravings";
+        String what = switch (kind) {
+            case PLACED -> "placed";
+            case DELIVERED -> delivery() ? "delivered" : "picked up";
+            case CANCELLED -> "cancelled";
+        };
+        return "Order " + order.orderNumber() + " " + what + " – MomCravings";
+    }
+
+    /** First line of the email body, after the greeting. */
+    private String intro() {
+        return switch (kind) {
+            case PLACED -> "Thank you for your order! We've received it and will confirm it shortly.";
+            case DELIVERED -> (delivery() ? "Your order has been delivered." : "Your order has been picked up.")
+                    + " Thank you for eating with MomCravings – we hope you enjoy every bite!";
+            case CANCELLED -> "We're sorry, your order has been cancelled by our kitchen.";
+        };
+    }
+
+    private String heading() {
+        return switch (kind) {
+            case PLACED -> "Thank you, " + esc(order.customerName()) + "! Your order is placed.";
+            case DELIVERED -> "Enjoy your meal, " + esc(order.customerName()) + "!";
+            case CANCELLED -> "Sorry, " + esc(order.customerName()) + " – your order is cancelled.";
+        };
+    }
+
+    private String noteLabel() {
+        return kind == Kind.CANCELLED ? "Reason" : "Note from our kitchen";
+    }
+
+    private String buttonLabel() {
+        return kind == Kind.PLACED ? "Track your order" : "View your order";
     }
 
     public String text() {
         StringBuilder sb = new StringBuilder();
         sb.append("Hi ").append(order.customerName()).append(",\n\n")
-          .append("Thank you for your order! We've received it and will confirm it shortly.\n\n")
+          .append(intro()).append("\n");
+        if (kind != Kind.PLACED && note != null) {
+            sb.append(noteLabel()).append(": ").append(note).append('\n');
+        }
+        sb.append('\n')
           .append("Order number: ").append(order.orderNumber()).append('\n')
           .append(when()).append(": ").append(day(order.scheduledDate())).append(", ").append(order.slot().label()).append('\n')
           .append(placeLabel()).append(": ").append(placeText()).append("\n\n");
@@ -48,7 +100,7 @@ public record OrderConfirmationEmail(OrderDto order, SettingsDto settings, Picku
         if (order.notes() != null) {
             sb.append("Your note: ").append(order.notes()).append('\n');
         }
-        sb.append("\nTrack your order: ").append(orderUrl).append("\n\n")
+        sb.append('\n').append(buttonLabel()).append(": ").append(orderUrl).append("\n\n")
           .append("Questions? Call or WhatsApp us on ").append(settings.contactNumber()).append(".\n\n")
           .append("Made with Mom's Love,\nMomCravings");
         return sb.toString();
@@ -67,6 +119,9 @@ public record OrderConfirmationEmail(OrderDto order, SettingsDto settings, Picku
               .append(row("Total", inr(order.total()), true));
         String notes = order.notes() == null ? ""
                 : "<p style=\"margin:0 0 16px;color:#78716c\"><b style=\"color:#292524\">Your note:</b> " + esc(order.notes()) + "</p>";
+        String kitchenNote = kind == Kind.PLACED || note == null ? ""
+                : "<p style=\"margin:0 0 18px;padding:10px 14px;background:" + (kind == Kind.CANCELLED ? "#fef2f2" : "#f0fdf4")
+                  + ";border-radius:10px\"><b>" + noteLabel() + ":</b> " + esc(note) + "</p>";
 
         return """
             <!doctype html>
@@ -79,8 +134,9 @@ public record OrderConfirmationEmail(OrderDto order, SettingsDto settings, Picku
                 <div style="font-size:13px;opacity:.9">Made with Mom's Love</div>
               </td></tr>
               <tr><td style="padding:24px">
-                <h1 style="margin:0 0 8px;font-size:20px">Thank you, %s! Your order is placed.</h1>
-                <p style="margin:0 0 18px;color:#78716c">We've received it and will confirm it shortly.</p>
+                <h1 style="margin:0 0 8px;font-size:20px">%s</h1>
+                <p style="margin:0 0 18px;color:#78716c">%s</p>
+                %s
                 <p style="margin:0 0 18px;padding:10px 14px;background:#fff7ed;border:1px dashed #e87936;border-radius:999px;display:inline-block">
                   Order number <b style="color:#cf6424;letter-spacing:.04em">%s</b></p>
                 <table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="margin:0 0 18px;font-size:14px">
@@ -91,19 +147,19 @@ public record OrderConfirmationEmail(OrderDto order, SettingsDto settings, Picku
                 <table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="font-size:14px;border-top:1px dashed #eee4d8;padding-top:8px;margin-bottom:8px">%s</table>
                 <table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="font-size:14px;border-top:1px dashed #eee4d8;padding-top:8px;margin-bottom:18px">%s</table>
                 %s
-                <p style="margin:0 0 20px"><a href="%s" style="display:inline-block;background:#e87936;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:bold">Track your order</a></p>
+                <p style="margin:0 0 20px"><a href="%s" style="display:inline-block;background:#e87936;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:bold">%s</a></p>
                 <p style="margin:0;color:#78716c;font-size:13px">Questions? Call or WhatsApp us on %s.</p>
               </td></tr>
             </table>
             </td></tr></table>
             </body></html>
             """.formatted(
-                esc(order.customerName()), esc(order.orderNumber()),
+                heading(), esc(intro()), kitchenNote, esc(order.orderNumber()),
                 when(), esc(day(order.scheduledDate())), esc(order.slot().label()),
                 placeLabel(), esc(placeText()),
                 esc(payment()),
                 rows, totals, notes,
-                esc(orderUrl), esc(settings.contactNumber()));
+                esc(orderUrl), buttonLabel(), esc(settings.contactNumber()));
     }
 
     private boolean delivery() {
@@ -141,6 +197,16 @@ public record OrderConfirmationEmail(OrderDto order, SettingsDto settings, Picku
     }
 
     private String payment() {
+        if (kind == Kind.CANCELLED) {
+            return order.paymentMethod() == PaymentMethod.COD
+                    ? "Nothing to pay – cash / UPI orders are only paid on delivery."
+                    : "Your online payment will be refunded to the original payment method.";
+        }
+        if (kind == Kind.DELIVERED && order.paymentMethod() == PaymentMethod.COD) {
+            return order.paymentStatus() == OrderDtos.PaymentStatus.COD_COLLECTED
+                    ? "Paid " + inr(order.total()) + " in cash / UPI."
+                    : "Pay " + inr(order.total()) + " in cash or UPI.";
+        }
         if (order.paymentMethod() == PaymentMethod.COD) {
             return "Pay " + inr(order.total()) + " in cash or UPI " + (delivery() ? "on delivery." : "at pickup.");
         }

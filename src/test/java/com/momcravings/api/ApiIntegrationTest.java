@@ -614,6 +614,12 @@ class ApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.paymentStatus").value("COD_COLLECTED"))
                 .andExpect(jsonPath("$.history", hasSize(4)));
+        // The customer is emailed that the order was delivered, with its summary.
+        org.mockito.Mockito.verify(mailer, org.mockito.Mockito.timeout(5000)).send(
+                org.mockito.ArgumentMatchers.eq("ops@example.com"),
+                org.mockito.ArgumentMatchers.eq("Order " + number + " delivered – MomCravings"),
+                org.mockito.ArgumentMatchers.contains("Paid ₹"),
+                org.mockito.ArgumentMatchers.contains("Enjoy your meal"));
         mvc.perform(auth(patch(base + "/status"), admin).contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"CANCELLED\"}"))
                 .andExpect(status().isConflict());
         mvc.perform(auth(patch(base + "/payment"), admin).contentType(MediaType.APPLICATION_JSON).content("{\"paymentStatus\":\"COD_PENDING\"}"))
@@ -638,6 +644,21 @@ class ApiIntegrationTest {
         mvc.perform(auth(patch("/api/v1/admin/customers/" + userId + "/status"), admin).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"ACTIVE\"}"))
                 .andExpect(status().isOk());
+
+        // Cancelled by the kitchen: the customer is emailed the reason and the order summary.
+        JsonNode second = body(mvc.perform(auth(post("/api/v1/orders"), token).contentType(MediaType.APPLICATION_JSON)
+                        .content(order("[{\"foodId\":\"f-dal-rice-box\",\"quantity\":3}]", "LUNCH-12:00", date,
+                                "\"fulfilmentType\":\"DELIVERY\",\"addressId\":\"" + addressId + "\"", "COD", "")))
+                .andExpect(status().isCreated()));
+        mvc.perform(auth(patch("/api/v1/orders/" + second.get("id").asText() + "/status"), admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CANCELLED\",\"note\":\"Kitchen closed for a family emergency\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+        org.mockito.Mockito.verify(mailer, org.mockito.Mockito.timeout(5000)).send(
+                org.mockito.ArgumentMatchers.eq("ops@example.com"),
+                org.mockito.ArgumentMatchers.eq("Order " + second.get("orderNumber").asText() + " cancelled – MomCravings"),
+                org.mockito.ArgumentMatchers.contains("Reason: Kitchen closed for a family emergency"),
+                org.mockito.ArgumentMatchers.contains("Nothing to pay"));
         mvc.perform(auth(get("/api/v1/orders/my"), token)).andExpect(status().isOk());
         String adminId = body(mvc.perform(auth(get("/api/v1/auth/me"), admin))).get("id").asText();
         mvc.perform(auth(patch("/api/v1/admin/customers/" + adminId + "/status"), admin).contentType(MediaType.APPLICATION_JSON).content(block))

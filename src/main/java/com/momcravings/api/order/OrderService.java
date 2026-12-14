@@ -208,7 +208,15 @@ public class OrderService {
         }
         String text = note == null || note.isBlank() ? (next == Status.CANCELLED ? "Cancelled by the kitchen" : null) : note.trim();
         order.moveTo(next, clock.instant(), text);
-        return order.toDto();
+        OrderDto updated = order.toDto();
+        // Tell the customer when their meal is delivered or the kitchen cancels it (sent after commit).
+        if (next == Status.DELIVERED || next == Status.CANCELLED) {
+            String customerNote = note == null || note.isBlank() ? null : note.trim();
+            events.publishEvent(new OrderStatusEmailEvent(updated,
+                    next == Status.DELIVERED ? OrderConfirmationEmail.Kind.DELIVERED : OrderConfirmationEmail.Kind.CANCELLED,
+                    customerNote));
+        }
+        return updated;
     }
 
     /** Only delivery orders that are still open get a rider; null removes the rider. */

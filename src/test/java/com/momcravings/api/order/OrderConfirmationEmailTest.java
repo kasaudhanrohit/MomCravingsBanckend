@@ -73,6 +73,46 @@ class OrderConfirmationEmailTest {
     }
 
     @Test
+    void deliveredEmailThanksTheCustomer() {
+        var delivered = order(FulfilmentType.DELIVERY, HOME, null, null);
+        delivered = new OrderDto(delivered.id(), delivered.orderNumber(), delivered.customerId(), delivered.customerName(),
+                delivered.customerMobile(), delivered.items(), delivered.subtotal(), delivered.discount(), delivered.couponCode(),
+                delivered.deliveryCharge(), delivered.total(), delivered.fulfilmentType(), delivered.deliveryAddress(),
+                delivered.pickupLocationId(), delivered.scheduledDate(), delivered.slot(), delivered.paymentMethod(),
+                delivered.paymentId(), OrderDtos.PaymentStatus.COD_COLLECTED, Status.DELIVERED, delivered.history(),
+                delivered.deliveryPersonId(), delivered.notes(), delivered.createdAt());
+        var email = new OrderConfirmationEmail(delivered, SettingsFixture.standard().toDto(), null, "https://x/my-orders/o-1",
+                OrderConfirmationEmail.Kind.DELIVERED, "  ");
+        assertThat(email.subject()).isEqualTo("Order MC-20261215-4821 delivered – MomCravings");
+        assertThat(email.text())
+                .contains("Your order has been delivered.")
+                .contains("Paneer Thali x 2   ₹298")
+                .contains("Total: ₹318")
+                .contains("Paid ₹318 in cash / UPI.")
+                .contains("View your order: https://x/my-orders/o-1")
+                .doesNotContain("Note from our kitchen");
+        assertThat(email.html()).contains("Enjoy your meal, Asha &lt;script&gt;!").contains("View your order");
+    }
+
+    @Test
+    void cancelledEmailGivesTheReason() {
+        var pickup = new PickupLocation.Dto("pl-sector-62", "Sector 62 Pickup Point", "Near Fortis gate, Sector 62", "Lunch 12:30", null);
+        var email = new OrderConfirmationEmail(order(FulfilmentType.PICKUP, null, "pl-sector-62", null),
+                SettingsFixture.standard().toDto(), pickup, "https://x/my-orders/o-1",
+                OrderConfirmationEmail.Kind.CANCELLED, "Out of paneer <today>");
+        assertThat(email.subject()).isEqualTo("Order MC-20261215-4821 cancelled – MomCravings");
+        assertThat(email.text())
+                .contains("your order has been cancelled by our kitchen")
+                .contains("Reason: Out of paneer <today>")
+                .contains("Total: ₹288")
+                .contains("Nothing to pay")
+                .doesNotContain("Pay ₹");
+        assertThat(email.html())
+                .contains("<b>Reason:</b> Out of paneer &lt;today&gt;")
+                .doesNotContain("<today>");
+    }
+
+    @Test
     void amountsUseIndianGrouping() {
         assertThat(OrderConfirmationEmail.inr(123456)).isEqualTo("₹1,23,456");
         assertThat(OrderConfirmationEmail.inr(99)).isEqualTo("₹99");
